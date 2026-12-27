@@ -118,6 +118,27 @@ considering the owner's current work.
 
 ## Suggested next steps
 
+### Native action crash investigation (2026-12-27)
+
+The owner reports that completing a marquee or brush action crashes while Action Timeline is
+open; closing the panel avoids the crash. The Windows log reports an AccessKit `TreeUpdate`
+with an orphan node. Simulated marquee gestures, including the compact saved docking layout,
+did not reproduce the native crash, and automated interaction with the release app also did
+not reproduce it before the owner took over.
+
+A correction removes the extra `Response::widget_info` call on timeline
+`IconButton`s. The shared button already reports its accessible name and selected state.
+Single-click selection, supported double-click editors and the context menu are unchanged.
+After testing the rebuilt app with native mouse input, the owner confirmed that it works
+and requested uploading this correction to their fork.
+
+- `cargo test -p photocraft-ui-egui --lib panels::action_timeline::tests`: **5 passed** after
+  this correction, including accessible selected state and single/double-click behavior.
+- `cargo clippy -p photocraft-ui-egui --lib -- -D warnings`: **passed** after this correction.
+- `cargo build --release -p photocraft`: **passed** after this correction in 38 minutes
+  2 seconds. The rebuilt executable is `target/release/photocraft.exe`.
+- Native mouse validation: **owner confirmed working** on the rebuilt app.
+
 1. Rebuild and manually verify the new panel with a marquee > Smooth > Fill sequence, then test a
    blur, selection add/subtract/replace, suppression/restore, deletion, and failure messages.
 2. Implement and test the owner's requested ordinary undo/redo synchronization and branching.

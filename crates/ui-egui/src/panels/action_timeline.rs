@@ -71,7 +71,6 @@ pub fn body(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                 };
                 ui.push_id(step.id, |ui| {
                     let button = IconButton::new(icon).label(label.clone()).tooltip(label.clone()).selected(selected == Some(step.id)).show(ui);
-                    button.response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected == Some(step.id), &label));
                     let rows = [
                         Entry::new(Action::Edit, tl!("Edit Feature").to_owned()),
                         Entry::new(Action::Toggle, if step.enabled { tl!("Suppress Feature") } else { tl!("Unsuppress Feature") }.to_owned()),
