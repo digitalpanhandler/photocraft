@@ -279,6 +279,7 @@ pub(crate) static PANELS: &[PanelEntry] = &[
     },
     // Glyphs and Measurement Log hold collections that scroll themselves.
     floating("glyphs", || tl!("Glyphs").to_string(), "text_cursor", [360.0, 320.0], super::type_panels_ui::glyphs::body),
+    panel("actionTimeline", || tl!("Action Timeline").to_string(), "history", LEAST, super::action_timeline::body),
     // The Timeline docks below the canvas; it lays out its own tracks.
     panel("timeline", || tl!("Timeline").to_string(), "split_horizontal", LEAST, super::timeline_ui::body),
     floating("modifierKeys", || tl!("Modifier Keys").to_string(), "keyboard", [240.0, 140.0], |app, ui| scrolled(app, ui, crate::modifier_keys::panel)),
@@ -426,7 +427,7 @@ pub(crate) const SIDE_WIDTH: f32 = 238.0;
 pub(crate) fn row_height(panel: &str) -> Option<f32> {
     match panel {
         "paths" | "channels" => Some(SMALL_ROW_HEIGHT),
-        "timeline" => Some(TIMELINE_HEIGHT),
+        "timeline" | "actionTimeline" => Some(TIMELINE_HEIGHT),
         _ => None,
     }
 }
@@ -476,8 +477,12 @@ fn full_layout() -> Layout<String> {
     let styles = Group::new(STYLE_GROUP.map(str::to_owned).to_vec(), 0);
     let icon_groups = LEGACY_GROUPS.iter().map(|(key, _)| *key).filter(|key| !EXPANDED_GROUPS.contains(key)).map(workspace_group);
     let icons = Column::new(icon_groups.chain(std::iter::once(styles)).collect()).with_iconic(true);
-    let canvas =
-        Node::split(Axis::Y, SplitSize::FixedSecond(TIMELINE_HEIGHT), Node::tabs(vec![CANVAS.to_owned()], 0), Node::tabs(vec!["timeline".to_owned()], 0));
+    let canvas = Node::split(
+        Axis::Y,
+        SplitSize::FixedSecond(TIMELINE_HEIGHT),
+        Node::tabs(vec![CANVAS.to_owned()], 0),
+        Node::tabs(vec!["timeline".to_owned(), "actionTimeline".to_owned()], 0),
+    );
     let beside = Node::split(Axis::X, SplitSize::Ratio(0.8), canvas, Node::dock(DockEdge::End, vec![expanded, icons]));
     let root = Node::split(Axis::X, SplitSize::FixedFirst(TOOLBAR_DOCK_WIDTH), Node::dock(DockEdge::Start, vec![toolbar]), beside);
     // Ids from the table order, so the built-in layout's windows are the same on every build of it.

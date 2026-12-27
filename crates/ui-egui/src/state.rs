@@ -661,6 +661,9 @@ pub struct UiState {
     #[serde(default)]
     pub analysis: crate::analysis::AnalysisUi,
     pub timeline: crate::timeline_ui::TimelineUi,
+    /// The selected action and parameter editor in the Action Timeline panel.
+    #[serde(skip)]
+    pub action_timeline: crate::panels::action_timeline::ActionTimelineUi,
     /// Slice and Slice Select tools (see `slice_ui`).
     #[serde(default)]
     pub slices: crate::slice_ui::SliceUi,
@@ -905,6 +908,7 @@ impl Default for UiState {
             font_filters: Default::default(),
             analysis: Default::default(),
             timeline: Default::default(),
+            action_timeline: Default::default(),
             slices: Default::default(),
             web_table: Default::default(),
             frame_tool: Default::default(),

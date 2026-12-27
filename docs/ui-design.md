@@ -41,6 +41,15 @@ The toolbar's foreground and background colour chips follow the `Tokens::round_c
 
 ## Panel and dialog layout
 
+The Action Timeline panel shows a compact icon for each recorded action. A single click selects
+an action without moving the timeline; double-click opens its supported dialog, if any. Right-click
+(or the context-menu key) offers editing, suppression, moving the timeline, and deletion. Use
+Edit Feature for canvas editing of a marquee. A marker shows the timeline position separately
+from the selected action. Suppressed actions remain in the timeline and can be restored; deletion
+opens a confirmation dialog without expanding the strip. Replaying later actions can fail if an
+action is unsupported or depends on a deleted action; the error is reported instead of applying
+the change. The timeline is session-scoped and its length follows the History States preference.
+
 Every panel and dialog follows these rules (#20806), so rows line up and the space between them is the same
 everywhere. Values are the compact size set; every one is a theme token, never a number written in a panel.
 `crates/ui-egui/src/app/sizes.json` holds PhotoCraft's overrides of the craft-libs values

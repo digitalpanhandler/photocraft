@@ -21,6 +21,7 @@
 use std::sync::Arc;
 
 use photocraft_doc::{DocId, Document, LayerContent, LayerId};
+use photocraft_ops::LayerTarget;
 use serde_json::{Value, json};
 
 use crate::Session;
@@ -114,12 +115,18 @@ pub(crate) struct Before {
     /// Every selected layer: a `layer` that is one of several stays explicit, because without it
     /// a layer command acts on the whole selection ([`crate::layer_multi_cmds::targets`]).
     selected: Vec<LayerId>,
+    history: Option<(DocId, u64)>,
 }
 
 impl Before {
     pub(crate) fn capture(s: &Session) -> Self {
         match s.active() {
-            Some(st) => Self { doc: Some(st.doc.clone()), active_layer: st.active_layer, selected: st.selected_layers().to_vec() },
+            Some(st) => Self {
+                doc: Some(st.doc.clone()),
+                active_layer: st.active_layer,
+                selected: st.selected_layers().to_vec(),
+                history: Some((st.doc.id, st.history.current_id())),
+            },
             None => Self::default(),
         }
     }
@@ -127,6 +134,12 @@ impl Before {
     /// Whether the command left the active document as it was: the same document, unedited.
     pub(crate) fn kept(&self, s: &Session) -> bool {
         matches!((&self.doc, s.active()), (Some(doc), Some(st)) if Arc::ptr_eq(doc, &st.doc))
+    }
+
+    pub(crate) fn timeline(&self) -> Option<(Arc<Document>, LayerTarget, u64)> {
+        let doc = self.doc.clone()?;
+        let history = self.history?;
+        (history.0 == doc.id).then_some((doc, LayerTarget { active: self.active_layer, selected: self.selected.clone() }, history.1))
     }
 }
 

@@ -1454,8 +1454,10 @@ pub(crate) fn confirmed_command(app: &PhotocraftApp, open: &OpenAdjust, value: &
 fn run_confirmed(app: &mut PhotocraftApp, ctx: &egui::Context, open: &OpenAdjust, value: &DialogValue, edited: bool) -> Result<(), String> {
     let (command, run_params, params) = confirmed_command(app, open, value, edited)?;
     crate::actions::authorize_panel_preview(app, open.id, &open.command, &params)?;
+    if crate::panels::action_timeline::owns_dialog(app, open.id) {
+        crate::panels::action_timeline::confirm(app, open.id, &command, run_params)?;
     // The editor Record Again opened answers the step it was opened for, not a new run of the command.
-    if crate::actions::record_again::owns_dialog(app, open.id) {
+    } else if crate::actions::record_again::owns_dialog(app, open.id) {
         crate::actions::record_again::confirm(app, open.id, &command, run_params)?;
     } else {
         crate::actions::run_step_dialog(app, open.id, &command, run_params)?;
@@ -1525,6 +1527,7 @@ pub(crate) fn take(app: &mut PhotocraftApp, ctx: &egui::Context) {
         DialogResult::Ok(_) => {}
         _ if still_open => {}
         _ => {
+            crate::panels::action_timeline::cancel(app, id);
             if let Some(token) = crate::actions::token_of(app, id) {
                 crate::actions::stopped(app, token);
             }

@@ -213,6 +213,21 @@ fn open_step_editor(app: &mut PhotocraftApp, command: &str, values: &Value) -> R
     }
 }
 
+/// Whether a recorded command has a specific settings dialog rather than only a generic step editor.
+pub(crate) fn has_recorded_editor(app: &PhotocraftApp, command: &str) -> bool {
+    crate::filter_dialog::has_dialog(command)
+        || crate::adjust_dialog::has_dialog(command)
+        || crate::sizing::is_sizing(command)
+        || (command == crate::equalize_ui::COMMAND && crate::equalize_ui::asks(app))
+        || matches!(
+            command,
+            crate::dialogs::conditional_mode_change_dialog::COMMAND
+                | "file.automate.batch"
+                | crate::menus::view_cmds::dialogs::LAYER_COMPS_TO_FILES
+                | "layer.frame.convert"
+        )
+}
+
 /// Initialize a recorded editor in its target's space before attaching playback or Record Again state.
 pub(crate) fn open_recorded_editor(app: &mut PhotocraftApp, id: &str, params: &Value) -> Result<DialogId, String> {
     let adjustment = crate::adjust_dialog::has_dialog(id);
@@ -1326,7 +1341,9 @@ pub(crate) fn hold_editor_ok(app: &mut PhotocraftApp, dialog: DialogId) {
 
 /// Whether `dialog` is an editor whose OK a step judges: the one Record Again opened or the one a paused menu step opened.
 pub(crate) fn is_editor(app: &PhotocraftApp, dialog: DialogId) -> bool {
-    record_again::owns_dialog(app, dialog) || app.paused_playbacks.paused.values().any(|p| p.menu_editor.as_ref().is_some_and(|(id, _)| *id == dialog))
+    record_again::owns_dialog(app, dialog)
+        || crate::panels::action_timeline::owns_dialog(app, dialog)
+        || app.paused_playbacks.paused.values().any(|p| p.menu_editor.as_ref().is_some_and(|(id, _)| *id == dialog))
 }
 
 /// The held OK of the editor `dialog` with the answer `command` and `params`: what the editor's Record Again or paused
@@ -1334,6 +1351,8 @@ pub(crate) fn is_editor(app: &PhotocraftApp, dialog: DialogId) -> bool {
 pub(crate) fn check_editor(app: &PhotocraftApp, dialog: DialogId, command: &str, params: &Value) -> Result<(), String> {
     if record_again::owns_dialog(app, dialog) {
         record_again::check(app, dialog, command, params)
+    } else if crate::panels::action_timeline::owns_dialog(app, dialog) {
+        crate::panels::action_timeline::check(app, dialog, command, params)
     } else {
         authorize_panel_preview(app, dialog, command, params)
     }

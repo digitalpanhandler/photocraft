@@ -39,6 +39,8 @@ pub struct DocState {
     inputs: DocStateInputs,
     selected_cache: SelectedOrder,
     pub history: History,
+    /// Replayable commands made in this editing session, including exact checkpoints for rollback.
+    pub action_timeline: crate::action_timeline::ActionTimeline,
     /// Anchor of range selection (the last plainly or command-clicked layer).
     pub layer_anchor: Option<LayerId>,
     pub path: Option<String>,
@@ -242,7 +244,8 @@ impl DocState {
     /// Trim the history to its budget, counting the tiles only History panel snapshots hold
     /// against it too (#4530). Returns how many states were dropped.
     pub fn trim_history(&mut self) -> usize {
-        let snaps: Vec<&Document> = self.snapshots.iter().map(|s| &*s.doc).chain(self.type_steps.documents().map(|d| &**d)).collect();
+        let snaps: Vec<&Document> =
+            self.snapshots.iter().map(|s| &*s.doc).chain(self.type_steps.documents().map(|d| &**d)).chain(self.action_timeline.documents()).collect();
         self.history.trim_with(&self.inputs.doc, &snaps)
     }
 
@@ -250,7 +253,8 @@ impl DocState {
     /// History panel snapshots and open type edit's steps hold; embedded smart object contents
     /// count too.
     pub fn memory_bytes(&self) -> usize {
-        let snaps: Vec<&Document> = self.snapshots.iter().map(|s| &*s.doc).chain(self.type_steps.documents().map(|d| &**d)).collect();
+        let snaps: Vec<&Document> =
+            self.snapshots.iter().map(|s| &*s.doc).chain(self.type_steps.documents().map(|d| &**d)).chain(self.action_timeline.documents()).collect();
         self.history.pixel_bytes(&self.inputs.doc).saturating_add(self.history.extra_bytes(&self.inputs.doc, &snaps))
     }
 
@@ -279,6 +283,7 @@ impl DocState {
             inputs: DocStateInputs { doc, active_layer, selected_layers: active_layer.into_iter().collect() },
             selected_cache: SelectedOrder::default(),
             history,
+            action_timeline: Default::default(),
             layer_anchor: active_layer,
             path,
             source_filename: None,

@@ -15,6 +15,7 @@ use crate::state::Tool;
 use crate::theme;
 use crate::{PhotocraftApp, icons};
 
+pub mod action_timeline;
 pub mod actions;
 pub mod adjust_ui;
 pub(crate) mod adjustment_bottom_row;

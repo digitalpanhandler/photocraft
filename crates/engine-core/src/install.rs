@@ -92,6 +92,7 @@ const TABLES: &[Table] = &[
     ("analysis_cmds", crate::analysis_cmds::specs),
     ("font_library_cmds", crate::font_library_cmds::specs),
     ("history_cmds", crate::history_cmds::specs),
+    ("action_timeline", crate::action_timeline::specs),
     ("history_options_cmds", crate::history_options_cmds::specs),
     ("history_menu_cmds", crate::history_menu_cmds::specs),
     ("history_source_cmds", crate::history_source_cmds::specs),

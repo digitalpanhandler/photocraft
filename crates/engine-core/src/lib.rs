@@ -8,6 +8,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 mod action_history;
+pub mod action_timeline;
 mod actions_record;
 pub mod adjust_params;
 pub mod allocation;
@@ -276,6 +277,10 @@ pub struct Session {
     pub(crate) staged_tool_preset_brush_base: Option<(String, photocraft_paint::BrushSettings)>,
     /// Log of executed commands (for action recording and debugging).
     pub journal: Vec<(String, Value)>,
+    /// An action-timeline replay is replacing the document from replayable commands.
+    action_timeline_replaying: bool,
+    /// One timeline action is being edited through a canvas tool.
+    action_timeline_edit: Option<(photocraft_doc::DocId, u64)>,
     /// What each filter last ran with, by command id (#27720).
     pub(crate) last_runs: std::collections::HashMap<String, filters::LastRun>,
     /// Text layer changed by the last journal entry, for folding Type tool keystrokes.

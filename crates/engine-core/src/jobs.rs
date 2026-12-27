@@ -2339,10 +2339,13 @@ impl Session {
                         }
                     }
                 }));
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let bookkeeping = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     self.after_command(id, params, spec.journal, automation, Some(nested_from), pre_selected.as_deref(), &record_before)
                 }));
-                Ok(Started::Done(v))
+                match bookkeeping {
+                    Ok(Err(error)) => Err(error),
+                    Ok(Ok(())) | Err(_) => Ok(Started::Done(v)),
+                }
             }
         };
         // A closed document's freed buffers went to the scratch pool (`before` and the action
@@ -2528,7 +2531,7 @@ impl Session {
         nested_from: Option<usize>,
         pre_selected: Option<&[LayerId]>,
         before: &crate::actions_record::Before,
-    ) {
+    ) -> Result<()> {
         // The bookkeeping before the journal entry: a panic in it is logged, and the step is
         // still journaled so an action recorded from it can replay the committed edit (#8604).
         let hooks = crate::registry::hooks();
@@ -2547,7 +2550,7 @@ impl Session {
             }
         }));
         if !journal || crate::actions_record::keeps_nothing(id, &params) {
-            return;
+            return crate::action_timeline::capture(self, id, params, false, before);
         }
         crate::filters::note_run(self, id, &params);
         if let Some(from) = nested_from.filter(|_| crate::actions_record::replayable(id)) {
@@ -2579,8 +2582,15 @@ impl Session {
             self.typed_layer = typed;
         }));
         if journaled.is_err() && self.journal.len() == journaled_from {
-            self.journal.push((id.to_string(), ran_with));
+            self.journal.push((id.to_string(), ran_with.clone()));
         }
+        let timeline_params = crate::actions_record::recorded_params(self, id, ran_with);
+        let timeline_params = crate::actions_record::portable(self, id, timeline_params, before);
+        let captured = crate::action_timeline::capture(self, id, timeline_params, crate::actions_record::replayable(id), before);
+        if captured.is_err() {
+            self.journal.truncate(nested_from.unwrap_or(journaled_from));
+        }
+        captured
     }
 
     /// Apply (or report the failure of) a job whose worker has delivered `r`.
@@ -2690,7 +2700,7 @@ impl Session {
         let nested_from = self.journal.len();
         let recording = if *journal && crate::actions_record::replayable(command) { self.recording.target.take() } else { None };
         let applied_from = target.and_then(|i| self.docs.get(i)).map(|st| (st.doc.id, st.revision));
-        let r = match apply {
+        let mut r = match apply {
             Some(f) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self, payload)))
                 .unwrap_or_else(|_| Err(EngineError::Other(format!("`{label}` failed with an internal error (logged); the document is unchanged")))),
             None => Err(EngineError::Other("internal error: job applied twice".into())),
@@ -2712,7 +2722,11 @@ impl Session {
             // The step is automation's when the job's own request was gated, not the caller
             // polling it now, and only for the recording that owns it: a foreign recording does
             // not get the step.
-            self.after_command(command, params.clone(), *journal, *automation && !foreign, Some(nested_from), pre_selected.as_deref(), before);
+            if let Err(error) =
+                self.after_command(command, params.clone(), *journal, *automation && !foreign, Some(nested_from), pre_selected.as_deref(), before)
+            {
+                r = Err(error);
+            }
             if foreign && let Some((start, _)) = self.recording.target.as_mut() {
                 *start = self.journal.len();
             }

@@ -1,5 +1,11 @@
 # Feature naming
 
+## Action Timeline (window.panel.actionTimeline)
+
+Action Timeline describes the panel's sequence of recorded editing actions. The words are
+descriptive and do not use another product's feature name. No trademark register search was run;
+this record is not a legal determination.
+
 PhotoCraft names its own raw-processing workspace **RAW Develop**, the adjustment **RAW Develop Filter**, and its raw preferences **RAW Defaults**. All 34 shipped non-English catalogs use the new keys and localized labels.
 
 ## Compatibility boundary

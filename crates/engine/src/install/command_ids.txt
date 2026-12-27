@@ -949,6 +949,13 @@ history.stepBackward
 history.clear
 history.setSource
 history.selectState
+actionTimeline.list
+actionTimeline.beginEdit
+actionTimeline.cancelEdit
+actionTimeline.delete
+actionTimeline.select
+actionTimeline.setEnabled
+actionTimeline.setParams
 view.proofSetup.workingCyanPlate
 view.proofSetup.workingMagentaPlate
 view.proofSetup.workingYellowPlate

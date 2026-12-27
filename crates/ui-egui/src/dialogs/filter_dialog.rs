@@ -2121,6 +2121,7 @@ fn validate_match_color_source_layer(app: &PhotocraftApp, command: &str, fields:
 /// A filter dialog was cancelled: its preview goes, and the playing action it paused ends.
 pub(crate) fn cancel(app: &mut PhotocraftApp, _ctx: &egui::Context, dialog: DialogId) {
     app.filter_preview = None;
+    crate::panels::action_timeline::cancel(app, dialog);
     if let Some(token) = crate::actions::token_of(app, dialog) {
         crate::actions::stopped(app, token);
     }
@@ -2445,6 +2446,13 @@ fn without_unchanged_frame_size(app: &PhotocraftApp, command: &str, mut params: 
 /// the filter preview and the playing action, and remembers the values on success.
 pub(crate) fn run_command(app: &mut PhotocraftApp, ctx: &egui::Context, command: &str, mut result: ParamResult) -> Result<Value, String> {
     let dialog = result.id;
+    if crate::panels::action_timeline::owns_dialog(app, dialog) {
+        let key = &result.key;
+        let mut params = command_params(key, &result.fields);
+        crate::menus::drop_unchanged_frame_size(key, &crate::dialogs::params::captured(app, key), &mut params);
+        let params = with_exr_parts_source(app, key, params);
+        return crate::panels::action_timeline::confirm(app, dialog, key, crate::actions::playback_params(app, key, &result.fields, params));
+    }
     if crate::actions::record_again::owns_dialog(app, dialog) {
         let key = &result.key;
         let mut params = command_params(key, &result.fields);
