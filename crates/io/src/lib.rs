@@ -353,6 +353,12 @@ pub(crate) fn unequal_resolution_warning(x: f64, y: f64) -> Option<String> {
 /// whose table can't be applied silently renders as the identity instead (#1763).
 pub fn open_warnings(doc: &Document) -> Vec<String> {
     let mut out = Vec::new();
+    if doc.action_timeline.as_ref().is_some_and(|timeline| timeline.steps.iter().any(|step| step.action.unsupported.is_some())) {
+        out.push(
+            "Some action timeline steps are checkpoint-only: their saved results can be viewed, but replay is unavailable. Hover those actions for details."
+                .into(),
+        );
+    }
     // Iterative, so no document's nesting can make this recurse.
     let mut stack: Vec<&Layer> = doc.layers.iter().rev().collect();
     while let Some(l) = stack.pop() {
@@ -1429,7 +1435,20 @@ fn checked_stages(
     let mut renderer = renderer;
     // `as_deref_mut` would tie the trait object's lifetime to this function's; the closure shortens it.
     #[allow(clippy::option_as_ref_deref)]
-    let r = export_stages_with_renderer(doc, name_or_ext, opts, ctl, renderer.as_mut().map(|r| -> &mut dyn BandRenderer { &mut **r }))?;
+    let mut r = export_stages_with_renderer(doc, name_or_ext, opts, ctl, renderer.as_mut().map(|r| -> &mut dyn BandRenderer { &mut **r }))?;
+    if doc.action_timeline.as_ref().is_some_and(|timeline| !timeline.steps.is_empty()) && extension(name_or_ext) != photocraft_format::EXTENSION {
+        r.warnings.push("The editable action timeline was not written. Save a .pcraft file to retain its actions and checkpoints.".into());
+    } else if extension(name_or_ext) == photocraft_format::EXTENSION
+        && doc.action_timeline.as_ref().is_some_and(|timeline| timeline.steps.iter().any(|step| step.action.unsupported.is_some()))
+    {
+        r.warnings.push(
+            "The action timeline was saved with checkpoint-only steps. Their exact results are retained, but some actions cannot replay after reopening."
+                .into(),
+        );
+    }
+    if !doc.sketches.is_empty() && extension(name_or_ext) != photocraft_format::EXTENSION {
+        r.warnings.push("Editable sketches were not written. Save a .pcraft file to retain their geometry and corner operations.".into());
+    }
     if let Err(e) = photocraft_raster::spill::check_since(scratch_generation)
         .map_err(IoError::Unsupported)
         .and_then(|()| doc.scratch_health().map_err(IoError::Unsupported))

@@ -37,6 +37,61 @@ fn identity(app: &PhotocraftApp) -> (String, Option<String>, u64, u64) {
 }
 
 #[test]
+fn native_save_workers_automation_and_copies_keep_editable_timeline_data() {
+    use std::sync::{Arc, Mutex};
+    for background in [false, true] {
+        let mut app = app();
+        app.background_jobs = background;
+        let written = Arc::new(Mutex::new(Vec::new()));
+        for automation in [false, true] {
+            let written = written.clone();
+            let mut writer: crate::services::WriteFn = Box::new(move |_, bytes| {
+                *written.lock().unwrap() = bytes.to_vec();
+                Ok(())
+            });
+            if automation {
+                app.services.automation_write = Some(Box::new(move |path, bytes| writer(path, bytes).map_err(photocraft_engine::EngineError::Other)));
+            } else {
+                app.services.write = Some(writer);
+            }
+        }
+        let saved = written.clone();
+        app.services.save_file = Some(Arc::new(move |doc, _, _, _| {
+            let result = photocraft_io::export(doc, "pcraft", &Default::default()).map_err(|e| e.to_string())?;
+            *saved.lock().unwrap() = result.bytes;
+            Ok(result.warnings)
+        }));
+        let expected = app.session.active().unwrap().action_timeline.steps().len();
+        app.save_as(Some("timeline.pcraft".into())).unwrap();
+        let ctx = app.ctx().clone();
+        for _ in 0..400 {
+            if !app.saving() {
+                break;
+            }
+            crate::jobs_ui::tick(&mut app, &ctx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!app.saving(), "native save completes, background={background}");
+        let assert_saved = || {
+            let bytes = written.lock().unwrap().clone();
+            let doc = photocraft_io::import("timeline.pcraft", &bytes).unwrap().document;
+            let mut session = Session::new();
+            session.add_document(doc, None);
+            assert_eq!(session.active().unwrap().action_timeline.steps().len(), expected);
+        };
+        assert_saved();
+        written.lock().unwrap().clear();
+        app.save_automation(Some("automation.pcraft".into())).unwrap();
+        assert_saved();
+        let before_copy = identity(&app);
+        written.lock().unwrap().clear();
+        app.replay_save("file.saveACopy", &json!({"path": "copy.pcraft"})).unwrap();
+        assert_saved();
+        assert_eq!(identity(&app), before_copy);
+    }
+}
+
+#[test]
 fn save_settings_share_only_the_open_documents_native_cache() {
     let mut app = app();
     let first = app.save_settings().io_options().pcraft_cache.unwrap();

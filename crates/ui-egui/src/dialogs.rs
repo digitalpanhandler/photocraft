@@ -144,8 +144,13 @@ pub(crate) mod params {
 
     /// Every family of parameter dialogs, first match wins; the generic filter family owns what is left.
     pub(crate) const PARAM_FAMILIES: &[ParamFamily] = &[
-        ParamFamily { check: Some(fill_ui::check), ..ParamFamily::new(fill_ui::owns, fill_ui::run) },
-        ParamFamily { check: Some(fill_ui::check), footer: Some(fill_script_ui::footer), ..ParamFamily::new(fill_script_ui::owns, fill_script_ui::run) },
+        ParamFamily { check: Some(fill_ui::check), cancel: Some(filter_dialog::cancel), ..ParamFamily::new(fill_ui::owns, fill_ui::run) },
+        ParamFamily {
+            check: Some(fill_ui::check),
+            cancel: Some(filter_dialog::cancel),
+            footer: Some(fill_script_ui::footer),
+            ..ParamFamily::new(fill_script_ui::owns, fill_script_ui::run)
+        },
         ParamFamily { check: Some(stroke_ui::check), ..ParamFamily::new(stroke_ui::owns, stroke_ui::run) },
         ParamFamily {
             check: Some(smart_filter_dialog::check),
@@ -846,8 +851,10 @@ pub fn run(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     alerts::feed_restored_warning(app, ui.ctx());
     find_replace_ui::show(app, ui.ctx());
     match_font_ui::show(app, ui.ctx());
+    crate::sketch_ui::feed(app);
     image_processor_ui::feed_source_availability(app, ui.ctx());
     history_copy::run_host(app, ui);
+    crate::sketch_ui::properties(app, ui);
     take_results(app, &ui.ctx().clone());
 }
 
@@ -945,6 +952,9 @@ pub(crate) fn cancel_for_closed(app: &mut PhotocraftApp, ctx: &egui::Context, cl
 /// Slice options and Divide, the adjustment editor for `image.adjustments.*`, the schema dialog for filters, otherwise a
 /// bare command form. The error is an opener's refusal text.
 pub fn open_command_dialog(app: &mut PhotocraftApp, command: &str, label: &str) -> Result<DialogId, String> {
+    if command == fill_ui::COMMAND {
+        return Ok(fill_ui::open(app));
+    }
     if command == crate::import_data_set_dialog::COMMAND {
         return crate::import_data_set_dialog::open(app);
     }

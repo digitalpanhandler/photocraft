@@ -1,5 +1,30 @@
 # Feature naming
 
+## Sketch (sketch.*)
+
+Sketch describes retained editable construction geometry that generates a selection. Fillet and
+chamfer describe its circular rounding and straight bevel operations; these are ordinary
+geometric terms, not another application's product or feature branding.
+
+Restore Sharp Corner and Delete Corner Curve are descriptive action labels within Sketch:
+one reconnects the original straight edges, while the other removes the replacement curve
+and leaves its tangent endpoints open. They do not name a separate branded feature.
+Sketches is the plural label for the same retained geometry in its own dockable panel; Rename Sketch
+and Show construction describe operations on it. User-assigned sketch names are document data,
+not product or feature names.
+
+Text within Sketch reuses the app's existing descriptive Text label. Place Text, Update Text
+and Delete Text describe editing retained text and its letter outlines; they introduce no
+new branded feature name.
+
+The local sketch milestone checked descriptive use of sketch for editable geometry in three
+unrelated products' public documentation: [Onshape's Sketch Basics](https://cad.onshape.com/help/Content/Sketch/sketch_basics.htm),
+[Shapr3D's sketching overview](https://support.shapr3d.com/hc/en-us/articles/18816009328284-Sketching-in-Shapr3D),
+and [SOLIDWORKS' sketching overview](https://help.solidworks.com/2026/english/SolidWorks/acadhelp/t_moving2d3d_sketching_overview.htm).
+The last was available through search excerpts; direct retrieval was refused by its site.
+No trademark-register search was run for these descriptive geometric words. This is a naming
+record, not a legal determination.
+
 ## Action Timeline (window.panel.actionTimeline)
 
 Action Timeline describes the panel's sequence of recorded editing actions. The words are

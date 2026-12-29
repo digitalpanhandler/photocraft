@@ -552,6 +552,7 @@ struct Preflight<'a, 'x> {
     dialog: bool,
     /// The selected tool owns the normal canvas, with no dialog or session tool standing in.
     selected_canvas: bool,
+    document: usize,
     /// The selection tools' outline is open (a Polygonal or Magnetic Lasso being drawn): an arrow nudges it, not the
     /// layer. Read before the pass takes the families' state out of the app.
     outline_open: bool,
@@ -689,6 +690,13 @@ impl CanvasTool for Preflight<'_, '_> {
 
     fn paint(&self, draw: &Draw<'_>, cx: &ToolContext<'_>) {
         self.inner.paint(draw, cx);
+        if self.selected_canvas && !self.dialog {
+            self.scope.with_app(|app| {
+                if app.session.active_index() == Some(self.document) {
+                    crate::sketch_ui::paint_browsed(app, draw, cx);
+                }
+            });
+        }
     }
 
     fn cursor(&self, cx: &ToolContext<'_>) -> Cursor {
@@ -1016,6 +1024,7 @@ fn with_rig<R>(
             tool,
             dialog: dialog_picked || scale_ruler,
             selected_canvas: primary && !(dialog_picked || scale_ruler || transform_picked || symmetry_picked),
+            document: host.idx,
             outline_open,
             alt_stand_in,
             command_yields,

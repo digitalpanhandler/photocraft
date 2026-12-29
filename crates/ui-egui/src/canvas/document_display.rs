@@ -1135,6 +1135,9 @@ fn canvas_controls(
     // The active document's own canvas has the editor; its other views show the edit without one, and other documents nothing.
     if app.session.active_index() == Some(host.idx) {
         crate::type_tool::canvas_controls(app, ui, rect, output, primary);
+        if primary {
+            crate::sketch_ui::canvas_text(app, ui, &space.view);
+        }
     }
     crate::type_path_placement::show(app, ui, rect);
     // Only the document's own canvas shows and drives the open Free Transform (production's `paint_primary_overlays`):

@@ -512,6 +512,9 @@ impl PhotocraftApp {
         if let Some(r) = crate::type_tool::edit_steps::intercept(self, id) {
             return r.map_err(EngineError::Other);
         }
+        if let Some(r) = crate::sketch_ui::text_history(self, id) {
+            return r.map_err(EngineError::Other);
+        }
         if id == "edit.undo" && actions::library::edit_undo_label(self).is_some() {
             return actions::library::undo(self).map_err(EngineError::Other);
         }
@@ -714,6 +717,10 @@ impl PhotocraftApp {
             && let Some(warning) = reply["warning"].as_str()
         {
             self.ui.status = warning.to_owned();
+            self.ui.status_error = true;
+        }
+        if reply["actionTimeline"]["complete"] == false || reply["replay"]["complete"] == false {
+            self.ui.status = tl!("The edit was kept, but later actions need repair. Select an outlined action for details.").to_owned();
             self.ui.status_error = true;
         }
     }

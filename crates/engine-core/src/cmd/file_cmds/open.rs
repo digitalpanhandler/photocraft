@@ -141,7 +141,8 @@ pub(super) fn revert(s: &mut Session) -> Result<Value> {
 /// read authority is read through it again).
 pub fn revert_with(s: &mut Session, bytes: &[u8]) -> Result<Value> {
     let path = s.active().and_then(|d| d.path.clone()).ok_or(EngineError::Other("the document has never been saved".into()))?;
-    let fresh = import_opened(s, &file_name(&path), bytes)?;
+    let mut fresh = import_opened(s, &file_name(&path), bytes)?;
+    let saved_timeline = fresh.action_timeline.take();
     s.edit("Revert", |doc, active| {
         let (id, name) = (doc.id, doc.name.clone());
         *doc = fresh;
@@ -152,8 +153,11 @@ pub fn revert_with(s: &mut Session, bytes: &[u8]) -> Result<Value> {
         Ok(())
     })?;
     let st = s.active_mut().ok_or(EngineError::NoDocument)?;
+    crate::action_timeline::restore_saved(st, saved_timeline.as_deref());
     st.saved_revision = st.revision;
-    Ok(json!({"path": path, "layers": st.doc.layers.len()}))
+    let layers = st.doc.layers.len();
+    s.action_timeline_edit = None;
+    Ok(json!({"path": path, "layers": layers}))
 }
 
 /// Open As with bytes of another format than the one chosen (#14048): the reference decodes with the chosen format

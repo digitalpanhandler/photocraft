@@ -56,6 +56,7 @@ mod gpu_tests {
 }
 mod history_keys;
 pub mod home_recent_ui;
+mod sketch_ui;
 /// The interface translations (`photocraft-ui-base`).
 pub mod i18n {
     pub use photocraft_ui_base::i18n::*;

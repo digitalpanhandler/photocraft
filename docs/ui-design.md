@@ -42,13 +42,50 @@ The toolbar's foreground and background colour chips follow the `Tokens::round_c
 ## Panel and dialog layout
 
 The Action Timeline panel shows a compact icon for each recorded action. A single click selects
-an action without moving the timeline; double-click opens its supported dialog, if any. Right-click
+an action without moving the timeline; double-click starts marquee canvas editing or opens another
+action's supported dialog, if any. Right-click
 (or the context-menu key) offers editing, suppression, moving the timeline, and deletion. Use
-Edit Feature for canvas editing of a marquee. A marker shows the timeline position separately
+Edit Feature as an alternative to double-click for canvas editing of a marquee. A marker shows the timeline position separately
 from the selected action. Suppressed actions remain in the timeline and can be restored; deletion
-opens a confirmation dialog without expanding the strip. Replaying later actions can fail if an
-action is unsupported or depends on a deleted action; the error is reported instead of applying
-the change. The timeline is session-scoped and its length follows the History States preference.
+opens a confirmation dialog without expanding the strip and can be restored with Undo.
+Actions after the rollback/edit boundary use muted theme ink and a pending accessible label;
+inspection and context menus remain available. Single-click selection does not dim later actions.
+Clicking a selection action activates its resulting outline, including selection modifications,
+without rolling back the image or changing the target layer. It adds no timeline/history step.
+Subsequent document actions retain the source so later replay follows that selection. Keyboard
+activation and Activate Selection in the context menu provide the same behavior; double-click
+editing and explicit rollback stay separate.
+Selection-operation marks live in the icon's lower-right corner: + for add, - for subtract, X
+for deleting selected pixels, slash for deselect, and overlapping boxes for compound/intersect.
+Tooltips and accessible names explain the marks without adding extra widget nodes.
+Rollback is navigation, not an undo step. An edit at rollback inserts there and replays the
+later actions. Ordinary Undo/Redo restores the document and its timeline version together.
+If a later action cannot replay, the edit is kept, that action remains broken, and later enabled
+actions remain blocked. Broken actions have a theme error outline, an accessible broken label
+and explanatory tooltip, and show their failure text when selected. The command result reports
+incomplete replay; the status bar warns rather than claiming success. No extra error icon is used.
+The timeline persists in native `.pcraft` files and recovery snapshots; its length follows the
+History States preference. Other output formats warn that they omit it. Checkpoint-only actions
+retain their exact results and explain why portable replay is unavailable after reopening.
+
+Fill includes an embedded custom-color picker that edits only the dialog, not the toolbox.
+Changing it selects Color contents. The existing Color... picker and foreground/background
+choices remain available. Pattern contents uses the existing pattern library and script controls.
+Fills preview on the canvas while either color picker or other properties are edited. Preview is a temporary
+copy: it changes neither document history nor the timeline, and repeated changes do not accumulate.
+The keyboard-accessible Preview checkbox compares against the original. OK commits once; Cancel
+discards the preview. Pattern, Content-Aware, History and gradient creation also preview.
+Scripted patterns preview the real fill in their subsequent script-parameter dialog; its sample
+pane is labeled separately. Full-resolution previews can be expensive on large documents.
+Gradient (new layer) offers start/end colors, style, angle, scale, reverse and dither; confirming
+creates an editable gradient fill layer, with the selection as its mask, rather than painting
+the current layer. Pixel blending controls are hidden for gradient creation.
+Recorded/timeline pixel fills open the full Fill dialog on their saved settings. They cannot
+be converted into gradient-layer creation commands, and Cancel restores the timeline position.
+Pixel/channel shortcut fills are captured as full Fill actions with the color and inks used,
+not a reference to the current toolbox colors. Live text/shape shortcut recoloring is unchanged.
+Scripted pattern steps and recorded colors with alpha are explicitly refused by this editor
+until those settings can be represented faithfully.
 
 Every panel and dialog follows these rules (#20806), so rows line up and the space between them is the same
 everywhere. Values are the compact size set; every one is a theme token, never a number written in a panel.

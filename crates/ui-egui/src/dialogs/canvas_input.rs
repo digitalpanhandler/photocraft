@@ -61,6 +61,7 @@ pub(crate) enum DialogPick {
     Locator,
     /// Type › Match Font… is open: a drag moves or resizes its box (`match_font_ui`).
     MatchFontBox,
+    Sketch,
 }
 
 /// The pipette's tip, at the bottom left of its 24-unit icon box.
@@ -70,6 +71,9 @@ const PIPETTE_HOTSPOT: egui::Vec2 = egui::vec2(2.0, 22.0);
 ///
 /// Reads the host's stack only. A dialog below the top never arms a pick: the dialog over it takes the input.
 pub(crate) fn armed(app: &PhotocraftApp) -> Option<DialogPick> {
+    if crate::sketch_ui::armed(app) {
+        return Some(DialogPick::Sketch);
+    }
     let dialogs = &app.framework.dialogs;
     let Some(top) = dialogs.stack().top() else {
         if super::match_font_ui::is_open(app) {
@@ -524,6 +528,7 @@ pub(crate) fn cursor(app: &PhotocraftApp, pick: DialogPick) -> Cursor {
         DialogPick::Locator => Cursor::Painted(PaintedCursor::Locator),
         // `match_font_ui::cursor` gives the box's own pointer where the pointer is known.
         DialogPick::MatchFontBox => Cursor::System(CursorIcon::Default),
+        DialogPick::Sketch => Cursor::Painted(PaintedCursor::Crosshair),
     }
 }
 

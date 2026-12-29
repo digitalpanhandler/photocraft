@@ -191,7 +191,9 @@ fn pause_menu_item(app: &mut PhotocraftApp, action: &PlayRef, from: usize, id: &
 /// command, Batch and Layer Comps to Files open on `values`; the other editors take theirs from
 /// [`open_recorded_editor`].
 fn open_step_editor(app: &mut PhotocraftApp, command: &str, values: &Value) -> Result<DialogId, String> {
-    if command == crate::dialogs::conditional_mode_change_dialog::COMMAND {
+    if command == crate::fill_ui::COMMAND {
+        crate::fill_ui::open_recorded(app, values)
+    } else if command == crate::dialogs::conditional_mode_change_dialog::COMMAND {
         crate::dialogs::conditional_mode_change_dialog::open_recorded(app, values)
     } else if command == "file.automate.batch" {
         crate::menus::view_cmds::dialogs::batch_recorded_editor(app, &label_of(command), values)
@@ -221,7 +223,8 @@ pub(crate) fn has_recorded_editor(app: &PhotocraftApp, command: &str) -> bool {
         || (command == crate::equalize_ui::COMMAND && crate::equalize_ui::asks(app))
         || matches!(
             command,
-            crate::dialogs::conditional_mode_change_dialog::COMMAND
+            crate::fill_ui::COMMAND
+                | crate::dialogs::conditional_mode_change_dialog::COMMAND
                 | "file.automate.batch"
                 | crate::menus::view_cmds::dialogs::LAYER_COMPS_TO_FILES
                 | "layer.frame.convert"
@@ -238,6 +241,12 @@ pub(crate) fn open_recorded_editor(app: &mut PhotocraftApp, id: &str, params: &V
     if let Some(object) = values.as_object_mut() {
         // Private keys belong to the dialog, not the recorded Action step.
         object.retain(|key, _| !key.starts_with("__"));
+    }
+    if id == crate::fill_ui::COMMAND {
+        return crate::fill_ui::open_recorded(app, &values);
+    }
+    if id.starts_with("sketch.") {
+        return crate::sketch_ui::open_recorded(app, id, &values);
     }
     match crate::adjust_dialog::open_with_params_checked(app, id, &values) {
         // Adjustment dialogs normalized their effective target already. Raw parameters here

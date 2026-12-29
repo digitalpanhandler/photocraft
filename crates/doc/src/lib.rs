@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+pub mod action_timeline;
 pub mod adjust;
 pub mod advanced;
 pub mod analysis;
@@ -21,6 +22,7 @@ pub mod layer_tree;
 pub mod mode;
 pub mod pattern;
 pub mod psd_merged;
+pub mod sketch;
 pub mod slices;
 pub mod text;
 pub mod text_styles;
@@ -1171,6 +1173,7 @@ pub struct Document {
     pub ruler_origin: [f64; 2],
     /// Active selection as a grayscale coverage surface (None = no selection).
     pub selection: Option<Surface>,
+    pub sketches: Vec<sketch::Sketch>,
     pub metadata: Metadata,
     /// Global light used by layer effects (PSD resources 1037/1049).
     pub global_light: GlobalLight,
@@ -1220,6 +1223,8 @@ pub struct Document {
     pub variables: Variables,
     /// Window › Timeline (None until a video timeline is created).
     pub timeline: Option<Timeline>,
+    /// Native-file transfer data. The engine keeps the live action timeline outside the image.
+    pub action_timeline: Option<Arc<action_timeline::SavedTimeline>>,
     /// How the document's lossy file was encoded (its JPEG quality, WebP lossy or lossless,
     /// PNG stereo pairing), so a save writes it back the same way rather than at fixed defaults.
     pub file_encoding: FileEncoding,
@@ -1283,6 +1288,7 @@ impl Document {
             guides: Guides::default(),
             ruler_origin: [0.0, 0.0],
             selection: None,
+            sketches: Vec::new(),
             metadata: Metadata::default(),
             global_light: GlobalLight::default(),
             paths: Vec::new(),
@@ -1304,6 +1310,7 @@ impl Document {
             slices: Slices::default(),
             variables: Variables::default(),
             timeline: None,
+            action_timeline: None,
             file_encoding: FileEncoding::default(),
             from_artboard: Vec::new(),
         }
@@ -1407,6 +1414,13 @@ impl Document {
         }
         if let Some(selection) = &self.selection {
             visit(selection);
+        }
+        if let Some(timeline) = &self.action_timeline {
+            for step in &timeline.steps {
+                for checkpoint in [&step.before, &step.after] {
+                    checkpoint.for_each_surface(&mut visit as &mut dyn FnMut(&Surface));
+                }
+            }
         }
     }
 

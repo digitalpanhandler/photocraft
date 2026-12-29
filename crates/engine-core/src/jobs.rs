@@ -2344,7 +2344,11 @@ impl Session {
                 }));
                 match bookkeeping {
                     Ok(Err(error)) => Err(error),
-                    Ok(Ok(())) | Err(_) => Ok(Started::Done(v)),
+                    Ok(Ok(())) | Err(_) => {
+                        let mut v = v;
+                        crate::action_timeline::report_replay(self, &record_before, &mut v);
+                        Ok(Started::Done(v))
+                    }
                 }
             }
         };
@@ -2729,6 +2733,9 @@ impl Session {
             }
             if foreign && let Some((start, _)) = self.recording.target.as_mut() {
                 *start = self.journal.len();
+            }
+            if let Ok(value) = &mut r {
+                crate::action_timeline::report_replay(self, before, value);
             }
         }
         // Give the user back the layers they selected while the job ran, unless the job chose a

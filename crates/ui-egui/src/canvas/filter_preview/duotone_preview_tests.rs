@@ -42,7 +42,7 @@ fn duotone_preview_shows_the_inks_ok_shows() {
     let request = preview.key.clone();
     // Publication drops the inline buffer without a GPU: take it from the function the inline path computes with.
     let doc = app.session.documents()[0].doc.clone();
-    let (_, inline) = inline_preview(&app, &doc, &request).expect("a preview");
+    let (_, inline) = inline_preview(&app, &doc, &request, None).expect("a preview");
     assert_eq!(result.layers.len(), app.session.documents()[0].doc.layers.len(), "the channel views read it without the inks");
     assert_eq!(document_pixels(&mut app), grey, "the document is unchanged while the dialog is open");
 

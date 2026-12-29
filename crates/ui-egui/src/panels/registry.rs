@@ -221,6 +221,7 @@ pub(crate) static PANELS: &[PanelEntry] = &[
         run: super::layers_panel_ui::run_fired,
         ..panel("layers", || tl!("Layers").to_string(), "layers", 110.0, super::layers::layers)
     },
+    panel("sketches", || tl!("Sketches").to_string(), "pen_tool", 110.0, super::sketches::panel),
     PanelEntry {
         rows: super::channels_panel::panel_rows,
         states: super::channels_panel::source_states,
@@ -455,6 +456,7 @@ fn workspace_group(key: &str) -> Group<String> {
     let panels: &[&str] = match key {
         // Brush Settings is the first tab (#27467); `LEGACY_GROUPS` keeps the order the `dockTabs` indices count in.
         "brushes" => &["brushSettings", "brushes"],
+        "layers" => &["layers", "sketches", "channels", "paths"],
         _ => LEGACY_GROUPS.iter().find(|(group, _)| *group == key).map_or(&[], |(_, panels)| *panels),
     };
     let notes = (key == "history").then_some(NOTES);
@@ -514,6 +516,9 @@ fn preset_panels(name: &str) -> Vec<&'static str> {
     shown.extend(
         LEGACY_GROUPS.iter().filter(|(key, _)| groups.contains(key)).flat_map(|(_, panels)| panels.iter().copied()).filter(|panel| *panel != "brushSettings"),
     );
+    if groups.contains(&"layers") {
+        shown.push("sketches");
+    }
     if name == "Motion" {
         shown.push("timeline");
     }

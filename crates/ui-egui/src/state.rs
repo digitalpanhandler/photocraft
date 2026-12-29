@@ -664,6 +664,9 @@ pub struct UiState {
     /// The selected action and parameter editor in the Action Timeline panel.
     #[serde(skip)]
     pub action_timeline: crate::panels::action_timeline::ActionTimelineUi,
+    /// The transient canvas-first sketch tool session. Geometry itself lives in the document.
+    #[serde(skip)]
+    pub(crate) sketch: crate::sketch_ui::SketchUi,
     /// Slice and Slice Select tools (see `slice_ui`).
     #[serde(default)]
     pub slices: crate::slice_ui::SliceUi,
@@ -909,6 +912,7 @@ impl Default for UiState {
             analysis: Default::default(),
             timeline: Default::default(),
             action_timeline: Default::default(),
+            sketch: Default::default(),
             slices: Default::default(),
             web_table: Default::default(),
             frame_tool: Default::default(),

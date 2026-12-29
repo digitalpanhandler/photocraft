@@ -92,7 +92,7 @@ fn a_source_that_does_not_match_greys_history_and_it_cannot_be_chosen() {
         let mut app = resized(cmd, p);
         let row = contents_row(&app);
         assert!(!row.option_enabled("history"), "{cmd}: History greyed");
-        let order: Vec<String> = CONTENTS.iter().map(|(k, _)| k.to_string()).collect();
+        let order: Vec<String> = CONTENTS.iter().map(|(k, _)| k.to_string()).chain(["gradient".into()]).collect();
         assert_eq!(keys(&row), order, "{cmd}: every entry listed, in the same order");
         for (key, _) in CONTENTS.iter().filter(|(k, _)| *k != "history") {
             assert!(row.option_enabled(key), "{cmd}: {key} stays enabled");

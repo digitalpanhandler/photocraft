@@ -45,6 +45,8 @@ pub mod memory_gate;
 pub mod menu_sets;
 pub mod new_layer;
 mod param_check;
+pub mod sketch;
+pub mod sketch_text;
 pub use param_check::{check_command_parameter_keys, is_incomplete};
 pub mod param_schema;
 pub mod pixel_fill;

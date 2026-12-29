@@ -19,6 +19,7 @@ next to them.
 | `assets/icons/{link-2,type,x}.svg` | Lucide icons derived from Feather (subset of the row above) | Cole Bemis (Feather), Lucide Contributors | <https://github.com/feathericons/feather> via Lucide | MIT (Feather) and ISC (Lucide), [`assets/icons/LICENSE-lucide.txt`](assets/icons/LICENSE-lucide.txt) |
 | `assets/icons/vector-shape.svg` | Vector path shape-layer glyph with four anchor points | @superplay2021 | Original work for PhotoCraft | MIT OR Apache-2.0 |
 | `assets/icons/outline-fill.svg` | Outline Fill tool glyph: a filled freehand loop with its tail | PhotoCraft contributors | Original work | MIT OR Apache-2.0 |
+| `crates/ui-egui/src/sketch_ui.rs` (`SketchGlyph`, `corner_controls`) | Sketch construction and editing tool glyphs and the direct corner-size arrow | PhotoCraft contributors | Original geometric artwork drawn in code; no third-party icons or traced assets | MIT OR Apache-2.0 |
 | `assets/icons/layer-mask-slash.svg` | Disable mask glyph (layer mask task bar): a frame with a disc, crossed by a diagonal stroke | PhotoCraft contributors | Original work | MIT OR Apache-2.0 |
 | `assets/icons/gradient-tool.svg` | Gradient tool glyph with a horizontal opacity ramp | PhotoCraft contributors | Original work | MIT OR Apache-2.0 |
 | `assets/icons/lasso-polygon.svg` | Polygonal Lasso tool glyph: a lasso loop drawn in straight segments, with its knot and tail, on Lucide's 24 px grid and stroke | PhotoCraft contributors | Original work | MIT OR Apache-2.0 |

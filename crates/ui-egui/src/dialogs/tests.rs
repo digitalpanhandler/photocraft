@@ -30,6 +30,7 @@ fn filter_dialog_with_preview(background: bool) -> (Box<PhotocraftApp>, DialogId
         k: 1,
         tool_colors: (app.session.tools.foreground, app.session.tools.background),
         scratch: crate::scratch_reads::generation(),
+        fill_resources: 0,
     };
     app.filter_preview =
         Some(crate::filter_dialog::FilterPreview { key, result: result.map(std::sync::Arc::new), pane_composite: None, fast: false, committing: false });

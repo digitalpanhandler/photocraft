@@ -93,6 +93,7 @@ const TABLES: &[Table] = &[
     ("font_library_cmds", crate::font_library_cmds::specs),
     ("history_cmds", crate::history_cmds::specs),
     ("action_timeline", crate::action_timeline::specs),
+    ("sketch", crate::sketch::specs),
     ("history_options_cmds", crate::history_options_cmds::specs),
     ("history_menu_cmds", crate::history_menu_cmds::specs),
     ("history_source_cmds", crate::history_source_cmds::specs),
@@ -173,6 +174,7 @@ pub fn register(install: &mut Install) {
     hooks.before_command.push(crate::float_cmds::before_dispatch);
     hooks.admit.push(crate::channel_cmds::admit_quick_mask);
     hooks.admit.push(crate::gradient_fill_cmds::admit_create);
+    hooks.admit.push(crate::sketch::admit);
     hooks.recorded_steps.push(("layer.newFillLayer.gradient", |s, id, p, pre_selected| {
         Some(crate::gradient_fill_cmds::recorded_new_layer(s, crate::layer_multi_cmds::recorded_step(s, id, p.clone(), pre_selected)))
     }));

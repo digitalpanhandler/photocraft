@@ -645,7 +645,7 @@ fn start_save_typed(
     // The file keeps the Layer Mask Display Options the document shows, also inherited ones.
     app.own_mask_overlay();
     let st = app.session.active().ok_or_else(|| EngineError::Automation { code: AutomationErrorCode::NoDocument, message: "no document".into() })?;
-    let (snapshot, doc, revision, previous) = (Arc::clone(&st.doc), st.doc.id, st.revision, st.saved_revision);
+    let (snapshot, doc, revision, previous) = (st.save_snapshot(), st.doc.id, st.revision, st.saved_revision);
     let label = crate::i18n::fmt(tl!("Saving {name}"), &[("name", &name)]);
     let target = path.clone();
     let result_path = path.clone();

@@ -270,6 +270,10 @@ fn answer(app: &mut PhotocraftApp, ui: &egui::Ui, tool: Tool, end: End, out: &Ba
 
 /// The bar's members in order, after the grip the bar leads with: Home, the tool icon, then the active tool's options.
 fn body(app: &mut PhotocraftApp, ui: &mut egui::Ui, hint: Option<&'static str>) {
+    if app.ui.sketch.workspace.is_some() {
+        crate::sketch_ui::options_bar(app, ui);
+        return;
+    }
     lead(app, ui, hint.is_some());
     // A Layer Style page a drag on the image edits says so (#14985). Gradient Overlay's and Drop Shadow's hint
     // (`hint`) comes with the Move tool's lead; Satin's keeps the bar's own.

@@ -29,7 +29,9 @@ pub(super) fn purge(s: &mut Session, what: &str) -> Result<Value> {
         let held = s.active().map_or(0, |d| d.memory_bytes());
         if let Some(st) = s.active_mut() {
             st.type_steps = Default::default();
+            crate::action_timeline::purge(st);
         }
+        s.action_timeline_edit = None;
         freed += held.saturating_sub(s.active().map_or(0, |d| d.memory_bytes()));
         let before = history_bytes(s, false);
         if let Some(st) = s.active_mut() {
@@ -57,7 +59,9 @@ pub(super) fn purge(s: &mut Session, what: &str) -> Result<Value> {
                 st.source_state_id = None;
                 st.coalesce = None;
                 st.type_steps = Default::default();
+                crate::action_timeline::purge(st);
             }
+            s.action_timeline_edit = None;
             freed += b.saturating_sub(held(s));
             items.push("histories");
         }
@@ -106,7 +110,7 @@ pub(super) fn purge(s: &mut Session, what: &str) -> Result<Value> {
 
 /// Whether a document has states to undo or redo, or an open type edit's steps.
 fn has_history(d: &crate::DocState) -> bool {
-    d.history.can_undo() || d.history.can_redo() || !d.type_steps.is_empty()
+    d.history.can_undo() || d.history.can_redo() || !d.type_steps.is_empty() || !d.action_timeline.steps().is_empty()
 }
 
 pub(super) fn can_purge_undo(s: &Session) -> std::result::Result<(), String> {

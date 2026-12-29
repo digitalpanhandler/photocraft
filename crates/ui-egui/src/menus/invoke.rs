@@ -432,6 +432,9 @@ fn invoke_early_commands(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str,
     if let Some(r) = crate::vector_ui::pen_history_step(app, id) {
         return Some(r.map(|_| Value::Null));
     }
+    if let Some(r) = crate::sketch_ui::text_history(app, id) {
+        return Some(r);
+    }
     if id == "edit.undo" && crate::actions::library::edit_undo_label(app).is_some() {
         return Some(crate::actions::library::undo(app));
     }
@@ -1619,6 +1622,9 @@ fn invoke_view_command(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str, p
         }
         "edit.transform.warpGrid" if app.ui.transform.as_ref().is_some_and(|transform| transform.session.warp().is_some()) && params.get("warp").is_none() => {
             Some(crate::transform_tool::edit_session_warp(app, id, params).map(|_| transform_reply(app)))
+        }
+        "sketch.create" if params.as_object().is_none_or(|object| object.is_empty()) => {
+            Some(crate::sketch_ui::start_from_menu(app).map(|sketch| json!({"sketch": sketch})))
         }
         sz if crate::sizing::is_sizing(sz) && params.as_object().is_none_or(|object| object.is_empty()) => {
             Some(crate::sizing::open(app, sz).map(dialog_reply).ok_or_else(|| "no document".to_string()))

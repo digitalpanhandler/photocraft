@@ -2924,7 +2924,7 @@ fn save_a_copy(app: &mut PhotocraftApp) -> Result<Value, String> {
     crate::type_tool::commit_before_reading(app);
     // It keeps the Layer Mask Display Options the document shows, also inherited ones.
     app.own_mask_overlay();
-    let doc = app.session.active().ok_or("no document")?.doc.clone();
+    let doc = app.session.active().ok_or("no document")?.save_snapshot();
     let has_file = app.session.active().is_some_and(|d| d.path.is_some());
     let handling = &app.session.prefs().file_handling;
     // The web build's download name keeps its lower-case extension (#25909).

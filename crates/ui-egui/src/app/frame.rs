@@ -283,27 +283,28 @@ impl PhotocraftApp {
         // Track whether a Properties › Transform field click holds Enter during an open transform (#18645).
         panels::layer_props_ui::sync_transform_panel_focus(self, &ctx);
         // The body is the dock layout whose canvas panel draws the document area and its status bars, or Home.
-        AppShell::new(WindowKey::main())
+        let shell = AppShell::new(WindowKey::main())
             .window_title(window_title)
             .screen_mode(Bind::bound(&mut mode))
             // Auto-Show Hidden Panels: the pointer at the start or end edge shows the hidden toolbar or dock after a
             // short pause, and hides it a moment after the pointer leaves.
             .edge_reveal(auto_show_hidden_panels)
             .delay_side_reveal(true)
-            .title_bar_if(menu_bar, |app| Some(panels::region_versions::title_bar(app)), |ui, _cx, app| panels::title_bar(app, ui))
-            .options_bar(
-                options_shown,
-                |app| Some(panels::region_versions::options_bar(app)),
-                |ui, _cx, app| {
-                    app.framework.windows.note("options bar", ui);
-                    panels::options_bar(app, ui)
-                },
-            )
+            .title_bar_if(menu_bar, |app| Some(panels::region_versions::title_bar(app)), |ui, _cx, app| panels::title_bar(app, ui));
+        let options_content = |ui: &mut egui::Ui, _cx: &mut craft::ui::contract::BodyCx<'_>, app: &mut PhotocraftApp| {
+            app.framework.windows.note("options bar", ui);
+            panels::options_bar(app, ui)
+        };
+        let shell = if self.ui.sketch.workspace.is_some() {
+            shell.options_bar_by_content(options_shown, |app| Some(panels::region_versions::options_bar(app)), options_content)
+        } else {
+            shell.options_bar(options_shown, |app| Some(panels::region_versions::options_bar(app)), options_content).fixed_floating_options_bar(1100, 14, 34)
+        };
+        shell
             .options_bar_layout(|app| Some(panels::region_versions::options_bar_layout(app)))
             // The grip floats the bar and only the band under the menu bar docks it again.
             .options_place(Bind::bound(&mut options_place))
             .options_bottom_dock(false)
-            .fixed_floating_options_bar(1100, 14, 34)
             .body(|ui, cx, app| {
                 app.full_screen_bars = cx.shell().is_some_and(|shell| crate::view_cmds::tab_shows_bars(&shell));
                 // The body runs every pass; the dock's columns and the document area replay while their versions hold.

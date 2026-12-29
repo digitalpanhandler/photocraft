@@ -125,6 +125,9 @@ pub(crate) fn zoom_out_at_minimum(app: &PhotocraftApp) -> bool {
 
 /// The layer-opacity History name belongs in Edit > Undo only when Undo reaches that document step.
 pub(super) fn undo_menu_label(app: &PhotocraftApp) -> Option<&'static str> {
+    if crate::sketch_ui::text_history_enabled(app, "edit.undo").is_some() {
+        return Some("Undo Sketch Text");
+    }
     if crate::vector_ui::pen_can_undo(app)
         || crate::transform_tool::is_enabled(app, "edit.undo").is_some()
         || crate::crop_ui::is_enabled(app, "edit.undo").is_some()
@@ -210,6 +213,9 @@ fn type_edit_enabled(app: &PhotocraftApp, id: &str) -> Option<bool> {
 fn leading_rule(app: &PhotocraftApp, id: &str) -> Option<bool> {
     if crate::perspective_crop_ui::blocks_menu(app, id) || crate::retouch_ui::wait::blocks(app, id) {
         return Some(false);
+    }
+    if let Some(enabled) = crate::sketch_ui::text_history_enabled(app, id) {
+        return Some(enabled);
     }
     if id == "type.convertTextShape" {
         // The slot runs the engine convert command, so it is as enabled as that one: the crop, enable-rule and

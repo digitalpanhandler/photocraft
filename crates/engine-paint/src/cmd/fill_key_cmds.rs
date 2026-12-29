@@ -258,6 +258,59 @@ mod tests {
     }
 
     #[test]
+    fn timeline_fill_keys_replay_the_used_color_and_transparency_after_tool_colors_change() {
+        for id in &IDS[..4] {
+            let mut s = session_at(32);
+            s.execute("select.rect", json!({"x": 0, "y": 0, "width": 4, "height": 6})).unwrap();
+            s.execute("edit.fill", json!({"contents": "white"})).unwrap();
+            s.execute("select.deselect", json!({})).unwrap();
+            s.execute(id, json!({})).unwrap();
+            let st = s.active().unwrap();
+            let step = st.action_timeline.steps().last().unwrap().clone();
+            let layer = st.active_layer.unwrap();
+            let pixels = st.doc.layer(layer).unwrap().surface().unwrap().clone();
+            s.execute("tools.setColors", json!({"foreground": "#00ff00", "background": "#00ff00"})).unwrap();
+            s.execute("actionTimeline.setParams", json!({"step": step.id, "params": step.params})).unwrap();
+            assert_eq!(s.active().unwrap().doc.layer(layer).unwrap().surface().unwrap(), &pixels, "{id}: replay keeps the original fill, not today's toolbox");
+        }
+    }
+
+    #[test]
+    fn timeline_full_fill_freezes_toolbox_colors_without_resetting_blending_options() {
+        for contents in ["foreground", "background"] {
+            let mut s = session_at(32);
+            s.execute("edit.fill", json!({"contents": "white"})).unwrap();
+            s.execute("edit.fill", json!({"contents": contents, "opacity": 37.5, "preserveTransparency": true})).unwrap();
+            let st = s.active().unwrap();
+            let step = st.action_timeline.steps().last().unwrap().clone();
+            assert_eq!(step.params["opacity"], 37.5);
+            assert_eq!(step.params["preserveTransparency"], true);
+            let layer = st.active_layer.unwrap();
+            let pixels = st.doc.layer(layer).unwrap().surface().unwrap().clone();
+            s.execute("tools.setColors", json!({"foreground": "#00ff00", "background": "#00ff00"})).unwrap();
+            s.execute("actionTimeline.setParams", json!({"step": step.id, "params": step.params})).unwrap();
+            assert_eq!(s.active().unwrap().doc.layer(layer).unwrap().surface().unwrap(), &pixels);
+        }
+    }
+
+    #[test]
+    fn timeline_preserving_fill_keys_keep_the_channel_target_without_preserving_channel_transparency() {
+        let mut s = session();
+        s.execute("channel.new", json!({"name": "Fill target", "fill": "white"})).unwrap();
+        s.execute("edit.fillForegroundPreserve", json!({"target": {"channel": 0}})).unwrap();
+        let st = s.active().unwrap();
+        let step = st.action_timeline.steps().last().unwrap().clone();
+        let channel = st.doc.channels[0].surface.clone();
+        let layer = st.active_layer.unwrap();
+        let pixels = st.doc.layer(layer).unwrap().surface().unwrap().clone();
+        s.execute("tools.setColors", json!({"foreground": "#ffffff"})).unwrap();
+        s.execute("actionTimeline.setParams", json!({"step": step.id, "params": step.params})).unwrap();
+        let st = s.active().unwrap();
+        assert_eq!(st.doc.channels[0].surface, channel);
+        assert_eq!(st.doc.layer(layer).unwrap().surface().unwrap(), &pixels, "channel replay must not paint layer pixels");
+    }
+
+    #[test]
     fn fills_at_every_bit_depth() {
         for depth in [8, 16, 32] {
             let mut s = session_at(depth);
@@ -452,6 +505,8 @@ mod tests {
         s.execute("edit.fillForeground", json!({})).unwrap();
         let info_fg = s.execute("shape.info", json!({})).unwrap();
         assert_eq!(info_fg["fill"], "#ff0000");
+        let step = s.active().unwrap().action_timeline.steps().last().unwrap().id;
+        s.execute("actionTimeline.setParams", json!({"step": step, "params": {}})).unwrap();
 
         // Cmd+Backspace fills with background (#0000ff)
         s.execute("edit.fillBackground", json!({})).unwrap();
@@ -500,6 +555,8 @@ mod tests {
 
         s.execute("edit.fillForeground", json!({})).unwrap();
         assert_eq!(type_colors(&s), [[1.0, 0.0, 0.0]], "every run takes the foreground");
+        let step = s.active().unwrap().action_timeline.steps().last().unwrap().id;
+        s.execute("actionTimeline.setParams", json!({"step": step, "params": {}})).unwrap();
         let steps = s.active().unwrap().history.past_len();
         s.execute("edit.fillBackgroundPreserve", json!({})).unwrap();
         assert_eq!(type_colors(&s), [[0.0, 0.0, 1.0]]);

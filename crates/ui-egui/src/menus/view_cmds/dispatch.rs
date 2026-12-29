@@ -11,9 +11,10 @@ use super::screen_mode_names;
 use super::{GuideKinds, LANGUAGE, PhotocraftApp, SCREEN_MODES, Show, SnapTo, TILE_BOUNDS, Value, json};
 
 /// The ids `panel_docking::command` runs for Window › panels and the Type menu's Character and Paragraph.
-const PANEL_IDS: [&str; 28] = [
+const PANEL_IDS: [&str; 29] = [
     "window.panel.layerComps",
     "window.panel.layers",
+    "window.panel.sketches",
     "window.panel.history",
     "window.panel.navigator",
     "window.panel.properties",

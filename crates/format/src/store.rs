@@ -307,7 +307,8 @@ pub fn read_entry(file: &mut impl std::io::Read, len: u64, max: usize, path: &st
 fn manifest_limits(max_manifest_bytes: usize) -> craft_pcraft_format::Limits {
     let mut limits = craft_pcraft_format::Limits::default();
     limits.max_manifest_bytes = max_manifest_bytes;
-    limits.max_depth = craft_pcraft_format::manifest_depth(convert::MAX_GROUP_DEPTH);
+    // Timeline checkpoints place a document three JSON levels below the root document.
+    limits.max_depth = craft_pcraft_format::manifest_depth(convert::MAX_GROUP_DEPTH) + 3;
     limits
 }
 
@@ -331,8 +332,9 @@ fn manifest_json(manifest: &Manifest, full_composite: bool) -> Result<Vec<u8>> {
     } else {
         serde_json::to_vec_pretty(manifest)?
     };
-    // The nesting and the items only: a save checks no manifest size.
-    craft_pcraft_format::check_manifest(&json, &manifest_limits(usize::MAX))?;
+    // Timeline checkpoints can multiply the manifest; do not write one a normal open refuses.
+    let max_bytes = if manifest.document.action_timeline.is_some() { craft_pcraft_format::Limits::default().max_manifest_bytes } else { usize::MAX };
+    craft_pcraft_format::check_manifest(&json, &manifest_limits(max_bytes))?;
     Ok(json)
 }
 
@@ -358,11 +360,27 @@ pub(crate) fn read_manifest_bytes(raw: &[u8], opts: &LoadOptions) -> Result<Mani
     // nesting and the items in one pass, then parses without that limit.
     let limits = manifest_limits(opts.max_manifest_bytes);
     let mut layers = Vec::new();
+    let mut checkpoints = Vec::new();
     let mut m: Manifest = craft_pcraft_format::read_manifest_with(raw, &limits, crate::migrate::STEPS, FORMAT_VERSION, |mut document| {
+        if let Some(version) = document.pointer("/action_timeline/version").and_then(serde_json::Value::as_u64) {
+            crate::action_timeline::check_version(version)?;
+        }
         layers = take_array(&mut document, "/layers");
+        checkpoints = take_array(&mut document, "/action_timeline/checkpoints");
         Ok::<_, FormatError>(serde_json::from_value(document)?)
     })?;
     m.document.layers = layers_from_json(layers)?;
+    if let Some(timeline) = &mut m.document.action_timeline {
+        for mut checkpoint in checkpoints {
+            if checkpoint.get("action_timeline").is_some_and(|v| !v.is_null()) {
+                return Err(FormatError::corrupt("nested action timelines are not supported"));
+            }
+            let layers = layers_from_json(take_array(&mut checkpoint, "/layers"))?;
+            let mut checkpoint: crate::manifest::DocM = serde_json::from_value(checkpoint)?;
+            checkpoint.layers = layers;
+            timeline.checkpoints.push(checkpoint);
+        }
+    }
     // A number past f32's range decodes as infinity, which no save could write back (#6862).
     if let Err(crate::finite::Problem::NonFinite { path }) = crate::finite::check(&m) {
         return Err(FormatError::corrupt(format!("`{path}` is out of range")));
@@ -496,6 +514,11 @@ pub(crate) fn load_measured(src: &dyn ByteSource, opts: &LoadOptions) -> Result<
 
 pub(crate) fn load_manifest(src: &dyn ByteSource, opts: &LoadOptions, m: &Manifest) -> Result<(Document, u64)> {
     admit_canvas(m.document.size, opts)?;
+    if let Some(timeline) = &m.document.action_timeline {
+        for checkpoint in &timeline.checkpoints {
+            admit_canvas(checkpoint.size, opts)?;
+        }
+    }
     let mut fetch = LoadFetch { src, opts: *opts, total: 0, blobs: HashMap::new() };
     let mut loader = Loader {
         fetch: &mut fetch,

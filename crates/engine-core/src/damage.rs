@@ -238,6 +238,7 @@ fn doc_pixels_equal(a: &Document, b: &Document) -> bool {
         guides: _,
         ruler_origin: _,
         selection: _,
+        sketches: _,
         metadata: _,
         global_light,
         paths: _,
@@ -262,6 +263,7 @@ fn doc_pixels_equal(a: &Document, b: &Document) -> bool {
         slices: _,
         variables: _,
         timeline: _,
+        action_timeline: _,
         file_encoding: _,
         from_artboard,
     } = a;
@@ -399,6 +401,7 @@ pub fn selection_only_change(a: &Document, b: &Document) -> bool {
         guides,
         ruler_origin,
         selection: _,
+        sketches,
         metadata,
         global_light: _,
         paths,
@@ -423,6 +426,7 @@ pub fn selection_only_change(a: &Document, b: &Document) -> bool {
         slices,
         variables,
         timeline,
+        action_timeline: _,
         file_encoding,
         // Compared with the pixels it changes.
         from_artboard: _,
@@ -437,6 +441,7 @@ pub fn selection_only_change(a: &Document, b: &Document) -> bool {
         && *ruler_origin == b.ruler_origin
         && *metadata == b.metadata
         && *paths == b.paths
+        && *sketches == b.sketches
         && *work_path == b.work_path
         && *clipping_path == b.clipping_path
         && *quick_mask_unselected == b.quick_mask_unselected

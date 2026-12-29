@@ -39,7 +39,9 @@ fn press(h: &mut H, key: Key) {
 
 /// Moves the focus with Tab to the control of `role` labelled `label`, as the keyboard does.
 fn tab_to(h: &mut H, role: Role, label: &str) {
-    for _ in 0..12 {
+    let controls = [Role::Button, Role::CheckBox, Role::ComboBox, Role::SpinButton, Role::TextInput, Role::Slider, Role::Group];
+    let budget = controls.into_iter().map(|role| h.query_all_by_role(role).count()).sum::<usize>();
+    for _ in 0..=budget {
         if h.get_by_role_and_label(role, label).accesskit_node().is_focused() {
             return;
         }
@@ -123,4 +125,24 @@ fn enter_on_cancel_does_not_fill() {
     press(&mut h, Key::Enter);
     assert!(fields(&h, id).is_none(), "Enter on Cancel closes Fill");
     assert_eq!(pixel(&h)[3], 0.0, "Enter on Cancel fills nothing");
+}
+
+#[test]
+fn preview_can_be_toggled_by_keyboard_without_filling_the_document() {
+    let (mut h, id) = harness();
+    h.state_mut().background_jobs = false;
+    tab_to(&mut h, Role::CheckBox, "Preview");
+    assert!(h.get_by_role_and_label(Role::CheckBox, "Preview").accesskit_node().is_focused());
+    let ctx = h.ctx.clone();
+    assert!(crate::canvas::ensure_filter_preview(h.state_mut(), 0, &ctx).is_some());
+    press(&mut h, Key::Space);
+    assert!(!h.state().framework.dialogs.get_by_id::<HostedParamDialog>(id).unwrap().is_previewing());
+    assert!(crate::canvas::ensure_filter_preview(h.state_mut(), 0, &ctx).is_none());
+    assert_eq!(pixel(&h)[3], 0.0);
+    press(&mut h, Key::Space);
+    assert!(crate::canvas::ensure_filter_preview(h.state_mut(), 0, &ctx).is_some());
+    press(&mut h, Key::Escape);
+    assert!(fields(&h, id).is_none());
+    assert!(h.state().filter_preview.is_none());
+    assert_eq!(pixel(&h)[3], 0.0);
 }

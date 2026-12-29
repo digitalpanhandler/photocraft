@@ -75,7 +75,7 @@ fn contents_keeps_its_entries_and_keys_in_order() {
     let row = rows(&app, None, None, false).into_iter().find(|r| r.key == "contents").expect("a Contents row");
     let ParamKind::Choice { options, .. } = &row.kind else { panic!("Contents is a choice row") };
     let keys: Vec<&str> = options.iter().map(|(k, _)| k.as_str()).collect();
-    assert_eq!(keys, ["foreground", "background", "color", "contentAware", "pattern", "history", "black", "gray", "white"]);
+    assert_eq!(keys, ["foreground", "background", "color", "contentAware", "pattern", "history", "black", "gray", "white", "gradient"]);
 }
 
 #[test]

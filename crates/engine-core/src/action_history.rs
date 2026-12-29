@@ -26,6 +26,7 @@ struct BeforeDocument {
     /// The channel views kept for Undo of the states before the action. A step that runs past the history limit drops
     /// those of the states it drops, and both come back when the action becomes one state.
     undo_channel_views: Vec<(u64, u64, Option<crate::channel_cmds::ChannelView>, Vec<crate::channel_cmds::RedoView>)>,
+    action_timeline: crate::action_timeline::ActionTimeline,
 }
 
 impl BeforeDocument {
@@ -44,6 +45,7 @@ impl BeforeDocument {
             symmetry: st.symmetry.clone(),
             channel_view: st.channel_view.clone(),
             undo_channel_views: st.undo_channel_views.clone(),
+            action_timeline: st.action_timeline.clone(),
         }
     }
 }
@@ -52,6 +54,7 @@ impl BeforeDocument {
 pub(crate) struct ActionHistory {
     pub name: String,
     external: bool,
+    timeline: bool,
     before: Vec<BeforeDocument>,
     /// The documents where a step of the action changed the symmetry as a history state of its
     /// own (Symmetry Off), which the action's one state then stands for even when the document
@@ -70,7 +73,8 @@ pub(crate) fn history_policy_in_use(s: &Session) -> bool {
 /// The outer play owns one lazy scope; nested plays share its document snapshots.
 pub(crate) fn begin(s: &mut Session, name: &str) {
     if s.action_history.is_none() && s.prefs().actions.create_single_history_state {
-        s.action_history = Some(ActionHistory { name: name.into(), external: false, before: Vec::new(), symmetry_steps: Vec::new(), mode_steps: Vec::new() });
+        s.action_history =
+            Some(ActionHistory { name: name.into(), external: false, timeline: false, before: Vec::new(), symmetry_steps: Vec::new(), mode_steps: Vec::new() });
     }
 }
 
@@ -213,7 +217,11 @@ fn consolidate(s: &mut Session, group: &ActionHistory) {
         // A sampler replaced by a new one at the same place is a change too.
         let samplers_changed = st.history.color_sampler_history_revision() != before.saved.history.color_sampler_history_revision()
             && (st.color_samplers != before.color_samplers || st.sampler_ids_held() != before.sampler_ids);
-        if st.doc.as_ref() == before.doc.as_ref() && !symmetry_step && !samplers_changed {
+        if st.doc.as_ref() == before.doc.as_ref()
+            && !symmetry_step
+            && !samplers_changed
+            && (!group.timeline || st.action_timeline.generation() == before.action_timeline.generation())
+        {
             *st.doc_mut() = before.doc.clone();
             st.coalesce = before.coalesce.clone();
             if before.clean && st.saved_revision == before.saved_revision {
@@ -253,6 +261,12 @@ fn consolidate(s: &mut Session, group: &ActionHistory) {
             }
         }
         before.saved.restore_rebuilt(st, history);
+        if let Some(from) = before.saved.history.row_id(before.saved.history.past_len()) {
+            st.timeline_history.remember(from, before.action_timeline.clone());
+        }
+        let current = st.history.current_id();
+        let timeline = st.action_timeline.clone();
+        st.timeline_history.remember(current, timeline);
         st.trim_history();
         // The action's steps are gone: its one state keeps the symmetry they left, the state it
         // started from the one before them, and the states the history kept their own.
@@ -285,6 +299,22 @@ pub(crate) fn begin_document_history(s: &mut Session, name: &str) {
     if let Some(group) = &mut s.action_history {
         group.external = true;
     }
+}
+
+/// Timeline edits are one document step regardless of the recorded-actions preference.
+pub(crate) fn begin_timeline_history(s: &mut Session, name: &str, before: &DocState) -> bool {
+    if s.action_history.is_some() {
+        return false;
+    }
+    s.action_history = Some(ActionHistory {
+        name: name.into(),
+        external: true,
+        timeline: true,
+        before: vec![BeforeDocument::capture(before)],
+        symmetry_steps: Vec::new(),
+        mode_steps: Vec::new(),
+    });
+    true
 }
 
 /// Finalize the per-document scope explicitly owned by Batch, including a completed prefix on failure.
@@ -610,8 +640,14 @@ mod tests {
             let continuation = ActionHistoryContinuation::capture(&mut s);
             // An independently owned parent scope must never be taken, even for a paused
             // per-step action whose policy is now protected from changes.
-            s.action_history =
-                Some(ActionHistory { name: "Parent".into(), external: true, before: Vec::new(), symmetry_steps: Vec::new(), mode_steps: Vec::new() });
+            s.action_history = Some(ActionHistory {
+                name: "Parent".into(),
+                external: true,
+                timeline: false,
+                before: Vec::new(),
+                symmetry_steps: Vec::new(),
+                mode_steps: Vec::new(),
+            });
             let before = s.active().unwrap().doc.clone();
             let rows = s.active().unwrap().history.entries();
             assert!(continuation.suspend_after_edit(&mut s).is_err());

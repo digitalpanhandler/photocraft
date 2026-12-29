@@ -141,6 +141,7 @@ impl Session {
         }
         let keep_visibility = !self.visibility_undoable();
         let Some(st) = self.active_mut() else { return false };
+        crate::action_timeline::prepare_history_move(st);
         st.coalesce = None;
         // The step being undone: the layers whose visibility it changed get it back.
         let changed = st.history.current_visibility().to_vec();
@@ -177,6 +178,8 @@ impl Session {
                 crate::symmetry_cmds::restore_state_symmetry(st);
                 crate::extra_cmds::restore_show_only_after_undo(st, left);
                 st.finish_history_move(view_only, keep_clean, damage);
+                crate::action_timeline::restore_history(st);
+                self.action_timeline_edit = None;
                 true
             }
             None => false,
@@ -208,6 +211,7 @@ impl Session {
         crate::actions_cmds::before_action_edit(self);
         let keep_visibility = !self.visibility_undoable();
         let Some(st) = self.active_mut() else { return false };
+        crate::action_timeline::prepare_history_move(st);
         st.coalesce = None;
         let left = st.history.row_id(st.history.past_len());
         let doc = st.doc.clone();
@@ -233,6 +237,8 @@ impl Session {
                 crate::symmetry_cmds::restore_state_symmetry(st);
                 crate::extra_cmds::restore_show_only_after_redo(st, left);
                 st.finish_history_move(view_only, keep_clean, damage);
+                crate::action_timeline::restore_history(st);
+                self.action_timeline_edit = None;
                 true
             }
             None => false,

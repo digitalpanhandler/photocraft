@@ -69,6 +69,80 @@ fn adjust_request(app: &PhotocraftApp) -> Option<(craft::ui::dialog::DialogId, S
     Some((open.id, cmd, params))
 }
 
+fn preview_request(app: &PhotocraftApp) -> Option<(craft::ui::dialog::DialogId, String, serde_json::Value)> {
+    if let Some(request) = adjust_request(app) {
+        return Some(request);
+    }
+    let (id, key, dialog_fields, fields) = {
+        let d = app.framework.dialogs.get::<HostedParamDialog>()?;
+        if !d.is_previewing() {
+            return None;
+        }
+        let key = d.key()?.to_owned();
+        // The values OK runs: a document choice is its index, a colour its hex.
+        let serde_json::Value::Object(fields) = crate::filter_dialog::command_params(&key, d.fields()) else { return None };
+        (d.id(), key, d.fields().clone(), fields)
+    };
+    // Previews edit what the command will: a targeted layer mask included (#780).
+    let target = crate::dialogs::params::captured(app, &key);
+    crate::filter_dialog::validate_match_color_destination(app, &key, &target, &fields).ok()?;
+    crate::filter_dialog::validate_lens_blur_document(app, &key, &target, fields.get("depthMap").and_then(serde_json::Value::as_str)).ok()?;
+    let (cmd, params) = if crate::smart_filter_dialog::owns(&key) {
+        crate::smart_filter_dialog::blend_command(app, &target, &dialog_fields).ok()?
+    } else if crate::smart_filter_dialog::is_target(&target) {
+        crate::smart_filter_dialog::params_command(app, &target, &key, crate::filter_dialog::params_of(&fields)).ok()?
+    } else if crate::filter_layer_dialog::is_target(&target) {
+        crate::filter_layer_dialog::params_command(app, &target, crate::filter_dialog::params_of(&fields)).ok()?
+    } else if key == crate::dialogs::calculations_ui::COMMAND {
+        // Calculations previews the result channel as a grey image over the whole canvas, not the
+        // (unchanged) post-OK document: the values run as their New Document result (#14530).
+        crate::dialogs::calculations_ui::preview_request(app, &fields)?
+    } else if key == crate::fill_ui::COMMAND {
+        crate::fill_ui::preview_params(app, id, &dialog_fields)?
+    } else if crate::dialogs::fill_script_ui::owns(&key) {
+        (crate::fill_ui::COMMAND.to_owned(), crate::dialogs::fill_script_ui::preview_params(app, &key, &dialog_fields)?)
+    } else {
+        (key.clone(), app.with_mask_target(&key, crate::filter_dialog::params_of(&fields)))
+    };
+    Some((id, cmd, params))
+}
+
+fn fill_resource_key(app: &PhotocraftApp, command: &str, params: &serde_json::Value) -> u64 {
+    if command != crate::fill_ui::COMMAND {
+        return 0;
+    }
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    app.session.patterns.pixels_rev.hash(&mut hash);
+    app.session.patterns.items.len().hash(&mut hash);
+    if let Some(st) = app.session.active() {
+        st.snapshots_generation().hash(&mut hash);
+        st.history.current_id().hash(&mut hash);
+        format!("{:?}", photocraft_engine::history_source_cmds::source(st)).hash(&mut hash);
+    }
+    params.get("patternName").map(|v| v.to_string()).hash(&mut hash);
+    hash.finish()
+}
+
+fn fill_resources(app: &PhotocraftApp, command: &str, params: &serde_json::Value) -> Result<Option<crate::filter_dialog::FillPreviewResources>, String> {
+    if command != crate::fill_ui::COMMAND {
+        return Ok(None);
+    }
+    let contents = params.get("contents").and_then(serde_json::Value::as_str);
+    let pattern = if contents == Some("pattern") {
+        Some(photocraft_engine::pattern_cmds::resolve_param(&app.session, command, params).map_err(|error| error.to_string())?)
+    } else {
+        None
+    };
+    let history = if contents == Some("history") {
+        let st = app.session.active().ok_or_else(|| tl!("The document is closed").to_string())?;
+        Some(photocraft_engine::history_source::paint_source(st, params, command).map_err(|error| error.to_string())?)
+    } else {
+        None
+    };
+    Ok(Some(crate::filter_dialog::FillPreviewResources { pattern, history }))
+}
+
 /// An open preview dialog's request: the dialog, its command and its parameters.
 type PreviewRequest = (craft::ui::dialog::DialogId, String, String);
 
@@ -76,7 +150,12 @@ type PreviewRequest = (craft::ui::dialog::DialogId, String, String);
 /// (`region_versions::canvas`): the request the dialog asks for (its fields change with no command) and the result
 /// on screen, with whether OK's job is running.
 pub(crate) fn canvas_key(app: &PhotocraftApp) -> (Option<PreviewRequest>, Option<(usize, bool)>) {
-    let request = adjust_request(app).map(|(id, command, params)| (id, command, params.to_string()));
+    let request = adjust_request(app)
+        .or_else(|| {
+            let key = app.framework.dialogs.get::<HostedParamDialog>()?.key()?;
+            if key == crate::fill_ui::COMMAND || crate::dialogs::fill_script_ui::owns(key) { preview_request(app) } else { None }
+        })
+        .map(|(id, command, params)| (id, command, params.to_string()));
     let shown = app.filter_preview.as_ref().map(|p| (p.result.as_ref().map_or(0, |doc| std::sync::Arc::as_ptr(doc) as usize), p.committing));
     (request, shown)
 }
@@ -100,39 +179,7 @@ pub(crate) fn ensure_filter_preview(app: &mut PhotocraftApp, idx: usize, ctx: &e
     if crate::adjust_preview::on_layer(app, idx) {
         return None;
     }
-    // The open dialog with its Preview box on, whichever family hosts it; its key is the command.
-    let (id, cmd, params) = if let Some(request) = adjust_request(app) {
-        request
-    } else {
-        let (id, key, dialog_fields, fields) = {
-            let d = app.framework.dialogs.get::<HostedParamDialog>()?;
-            if !d.is_previewing() {
-                return None;
-            }
-            let key = d.key()?.to_owned();
-            // The values OK runs: a document choice is its index, a colour its hex.
-            let serde_json::Value::Object(fields) = crate::filter_dialog::command_params(&key, d.fields()) else { return None };
-            (d.id(), key, d.fields().clone(), fields)
-        };
-        // Previews edit what the command will: a targeted layer mask included (#780).
-        let target = crate::dialogs::params::captured(app, &key);
-        crate::filter_dialog::validate_match_color_destination(app, &key, &target, &fields).ok()?;
-        crate::filter_dialog::validate_lens_blur_document(app, &key, &target, fields.get("depthMap").and_then(serde_json::Value::as_str)).ok()?;
-        let (cmd, params) = if crate::smart_filter_dialog::owns(&key) {
-            crate::smart_filter_dialog::blend_command(app, &target, &dialog_fields).ok()?
-        } else if crate::smart_filter_dialog::is_target(&target) {
-            crate::smart_filter_dialog::params_command(app, &target, &key, crate::filter_dialog::params_of(&fields)).ok()?
-        } else if crate::filter_layer_dialog::is_target(&target) {
-            crate::filter_layer_dialog::params_command(app, &target, crate::filter_dialog::params_of(&fields)).ok()?
-        } else if key == crate::dialogs::calculations_ui::COMMAND {
-            // Calculations previews the result channel as a grey image over the whole canvas, not the
-            // (unchanged) post-OK document: the values run as their New Document result (#14530).
-            crate::dialogs::calculations_ui::preview_request(app, &fields)?
-        } else {
-            (key.clone(), app.with_mask_target(&key, crate::filter_dialog::params_of(&fields)))
-        };
-        (id, cmd, params)
-    };
+    let (id, cmd, params) = preview_request(app)?;
     crate::actions::authorize_panel_preview(app, id, &cmd, &params).ok()?;
     // A dialog automation drove previews only what the policy lets it confirm: the preview reads
     // the same files (a Displace map, a Color Lookup file) and the client can screenshot it.
@@ -141,7 +188,8 @@ pub(crate) fn ensure_filter_preview(app: &mut PhotocraftApp, idx: usize, ctx: &e
     let st = app.session.documents().get(idx)?;
     let bounds = st.doc.bounds();
     // Fade previews at full size: it blends one area, like OK does, and has no proxy (#8230).
-    let k = if cmd == FADE { 1 } else { direct_filter_preview_factor(app, &st.doc, &cmd, &params) };
+    let k =
+        if matches!(cmd.as_str(), FADE | "edit.fill" | "layer.newFillLayer.gradient") { 1 } else { direct_filter_preview_factor(app, &st.doc, &cmd, &params) };
     let k = if cmd == crate::dialogs::calculations_ui::COMMAND && k > 1 && !photocraft_engine::channel_cmds::calculations_proxy_faithful(&app.session, &params)
     {
         // A source a reduced copy would draw wrongly (effect sizes, uncached shapes and patterns) previews at
@@ -155,6 +203,7 @@ pub(crate) fn ensure_filter_preview(app: &mut PhotocraftApp, idx: usize, ctx: &e
     // a layer with pixels (#27246). The one ink of a document without another channel is that target.
     let only_ink = st.doc.is_multichannel_inks_only() && !photocraft_engine::channel_cmds::uses_multichannel_shortcuts(&st.doc);
     let every_ink = st.channel_view.all_inks && !only_ink && photocraft_engine::channel_cmds::INK_FILTERS.contains(&cmd.as_str());
+    let fill_resources_key = fill_resource_key(app, &cmd, &params);
     let request = crate::filter_dialog::FilterPreviewKey {
         doc: st.doc.id,
         revision: st.revision,
@@ -168,6 +217,7 @@ pub(crate) fn ensure_filter_preview(app: &mut PhotocraftApp, idx: usize, ctx: &e
         k,
         tool_colors: (app.session.tools.foreground, app.session.tools.background),
         scratch: crate::scratch_reads::generation(),
+        fill_resources: fill_resources_key,
     };
     if let Some(error) = refused {
         // Show the document without a preview, and say why once per set of values.
@@ -220,13 +270,22 @@ pub(crate) fn ensure_filter_preview(app: &mut PhotocraftApp, idx: usize, ctx: &e
             let color = app.session.color().settings.clone();
             let task = request.clone();
             let fade = fade_job(app, &task);
+            let fill = match fill_resources(app, &task.command, &task.params) {
+                Ok(fill) => fill,
+                Err(error) => {
+                    app.filter_preview =
+                        Some(crate::filter_dialog::FilterPreview { key: request, result: None, pane_composite: None, fast: false, committing: false });
+                    crate::notices::error(app, error);
+                    return None;
+                }
+            };
             if let Err(error) = app.filter_preview_worker.start(request.clone(), ctx.clone(), refining, move |cancel| {
                 let draft = fast.then(|| cancel.for_fast_filter_preview());
                 let cancel = draft.as_ref().unwrap_or(cancel);
                 let t0 = crate::gpu_canvas::now_ms();
                 let result = match fade {
                     Some(fade) => fade.and_then(|f| f.render().ok()),
-                    None => crate::filter_dialog::preview_document_for_target(
+                    None => crate::filter_dialog::preview_document_with_resources(
                         &doc,
                         task.active,
                         &task.command,
@@ -237,6 +296,7 @@ pub(crate) fn ensure_filter_preview(app: &mut PhotocraftApp, idx: usize, ctx: &e
                         &documents,
                         &color,
                         Some(task.tool_colors),
+                        fill,
                     ),
                 }
                 .filter(|_| !cancel.cancelled())
@@ -270,7 +330,16 @@ pub(crate) fn ensure_filter_preview(app: &mut PhotocraftApp, idx: usize, ctx: &e
     if app.filter_preview.as_ref().is_none_or(|p| p.key != request) {
         let doc = app.session.documents().get(idx)?.doc.clone();
         let t0 = crate::gpu_canvas::now_ms();
-        let computed = inline_preview(app, &doc, &request);
+        let fill = match fill_resources(app, &request.command, &request.params) {
+            Ok(fill) => fill,
+            Err(error) => {
+                app.filter_preview =
+                    Some(crate::filter_dialog::FilterPreview { key: request, result: None, pane_composite: None, fast: false, committing: false });
+                crate::notices::error(app, error);
+                return None;
+            }
+        };
+        let computed = inline_preview(app, &doc, &request, fill);
         publish_filter_preview(app, idx, request, computed, crate::gpu_canvas::now_ms() - t0, false);
     }
     let preview = app.filter_preview.as_ref()?;
@@ -283,11 +352,12 @@ fn inline_preview(
     app: &PhotocraftApp,
     doc: &Document,
     request: &crate::filter_dialog::FilterPreviewKey,
+    fill: Option<crate::filter_dialog::FillPreviewResources>,
 ) -> Option<(std::sync::Arc<Document>, photocraft_compose::Buffer)> {
     let documents: Vec<_> = app.session.documents().iter().map(|d| d.doc.clone()).collect();
     match fade_job(app, request) {
         Some(fade) => fade.and_then(|f| f.render().ok()),
-        None => crate::filter_dialog::preview_document_for_target(
+        None => crate::filter_dialog::preview_document_with_resources(
             doc,
             request.active,
             &request.command,
@@ -298,6 +368,7 @@ fn inline_preview(
             &documents,
             &app.session.color().settings,
             Some(request.tool_colors),
+            fill,
         ),
     }
     .map(|doc| {
@@ -358,7 +429,7 @@ const FADE: &str = "edit.fade";
 pub(crate) fn session_of(key: &crate::filter_dialog::FilterPreviewKey) -> PreviewSession {
     let layer = key.active.map_or(0, |l| l.0 + 1);
     let addressed = ["document", "layer", "target", "sourceLayer"].map(|name| key.params.get(name));
-    let mut target = format!("{:?}|{:?}|{}|{:?}|{:?}", key.target, key.sources, key.command, key.tool_colors, addressed);
+    let mut target = format!("{:?}|{:?}|{}|{:?}|{:?}|{}", key.target, key.sources, key.command, key.tool_colors, addressed, key.fill_resources);
     if key.command == crate::dialogs::calculations_ui::COMMAND {
         // A finished frame from another source selection cannot replace this Calculations preview.
         use std::fmt::Write as _;
@@ -410,6 +481,9 @@ fn publish_filter_preview(
     ms: f64,
     fast: bool,
 ) {
+    if computed.is_none() && matches!(request.command.as_str(), "edit.fill" | "layer.newFillLayer.gradient") {
+        crate::notices::error(app, tl!("Could not render the Fill preview.").to_string());
+    }
     let (result, buffer) = computed
         .and_then(|(result, buffer)| {
             let t0 = crate::gpu_canvas::now_ms();

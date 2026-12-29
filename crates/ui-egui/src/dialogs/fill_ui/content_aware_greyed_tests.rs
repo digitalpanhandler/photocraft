@@ -44,11 +44,12 @@ fn contents(app: &PhotocraftApp, id: DialogId) -> String {
 fn without_a_selection_content_aware_is_greyed_and_the_rest_enabled() {
     let app = app(false);
     let row = contents_row(&app);
-    let order: Vec<String> = CONTENTS.iter().map(|(k, _)| k.to_string()).collect();
+    let order: Vec<String> = CONTENTS.iter().map(|(k, _)| k.to_string()).chain(["gradient".into()]).collect();
     assert_eq!(keys(&row), order, "every entry listed, in the same order");
     for (key, _) in CONTENTS {
         assert_eq!(row.option_enabled(key), key != "contentAware", "{key}");
     }
+    assert!(row.option_enabled("gradient"));
 }
 
 #[test]

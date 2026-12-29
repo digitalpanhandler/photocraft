@@ -50,6 +50,298 @@ fn every_contents_option_fills() {
     assert_eq!(app.session.active().unwrap().history.past_len(), 7);
 }
 
+#[test]
+fn solid_fill_preview_updates_without_accumulating_or_recording_and_ok_commits_once() {
+    let mut app = app();
+    app.background_jobs = false;
+    app.run("select.rect", json!({"x": 4, "y": 3, "width": 20, "height": 15})).unwrap();
+    let st = app.session.active().unwrap();
+    let (doc, history, steps) = (st.doc.clone(), st.history.current_id(), st.action_timeline.steps().len());
+    let colors = (app.session.tools.foreground, app.session.tools.background);
+    let id = open(&mut app);
+    set(&mut app, id, "contents", json!("color"));
+    set(&mut app, id, "color", json!("#00ff00"));
+    set(&mut app, id, "opacity", json!(50));
+    let ctx = app.ctx().clone();
+    let preview = |app: &mut PhotocraftApp| {
+        crate::dialogs::testing::show(app);
+        let index = app.session.active_index().unwrap();
+        crate::canvas::ensure_filter_preview(app, index, &ctx).expect("solid Fill previews on the canvas");
+        app.filter_preview.as_ref().unwrap().result.clone().unwrap()
+    };
+    let first = preview(&mut app);
+    let layer = app.session.active().unwrap().active_layer.unwrap();
+    let surface = first.layer(layer).unwrap().surface().unwrap();
+    assert!(surface.rgba(8, 8)[3] > surface.rgba(30, 25)[3], "the preview respects the selection");
+    set(&mut app, id, "color", json!("#0000ff"));
+    let second = preview(&mut app);
+    let pixels = second.layer(layer).unwrap().surface().unwrap();
+    assert!(pixels.rgba(8, 8)[2] > pixels.rgba(8, 8)[1], "the new preview replaces the old green");
+    assert_eq!(pixels.rgba(8, 8)[3], surface.rgba(8, 8)[3], "opacity is applied once, not accumulated");
+    let st = app.session.active().unwrap();
+    assert_eq!(st.doc, doc);
+    assert_eq!(st.history.current_id(), history);
+    assert_eq!(st.action_timeline.steps().len(), steps);
+    assert_eq!((app.session.tools.foreground, app.session.tools.background), colors);
+    confirm(&mut app, id);
+    let st = app.session.active().unwrap();
+    assert_eq!(st.doc.layer(layer).unwrap().surface().unwrap(), pixels, "OK matches the last preview");
+    assert_eq!(st.action_timeline.steps().len(), steps + 1);
+    assert!(app.filter_preview.is_none());
+    app.run("edit.undo", json!({})).unwrap();
+    assert_eq!(app.session.active().unwrap().doc, doc, "one Undo removes the confirmed fill");
+}
+
+#[test]
+fn fill_preview_cancel_and_switching_contents_or_documents_never_change_pixels() {
+    let mut app = app();
+    app.background_jobs = false;
+    let doc = app.session.active().unwrap().doc.clone();
+    let history = app.session.active().unwrap().history.current_id();
+    let id = open(&mut app);
+    set(&mut app, id, "contents", json!("color"));
+    set(&mut app, id, "color", json!("#00ff00"));
+    crate::dialogs::testing::show(&mut app);
+    let ctx = app.ctx().clone();
+    assert!(crate::canvas::ensure_filter_preview(&mut app, 0, &ctx).is_some());
+    set(&mut app, id, "contents", json!("gradient"));
+    crate::dialogs::testing::show(&mut app);
+    assert!(crate::canvas::ensure_filter_preview(&mut app, 0, &ctx).is_some(), "gradient has its own preview");
+    assert_eq!(app.filter_preview.as_ref().unwrap().key.command, GRADIENT);
+    set(&mut app, id, "contents", json!("color"));
+    set(&mut app, id, "color", json!("#0000ff"));
+    crate::dialogs::testing::show(&mut app);
+    assert!(crate::canvas::ensure_filter_preview(&mut app, 0, &ctx).is_some());
+    crate::smart_filter_dialog::tests::cancel(&mut app, id);
+    assert!(app.filter_preview.is_none());
+    assert_eq!(app.session.active().unwrap().doc, doc);
+    assert_eq!(app.session.active().unwrap().history.current_id(), history);
+
+    let id = open(&mut app);
+    set(&mut app, id, "contents", json!("color"));
+    set(&mut app, id, "color", json!("#00ff00"));
+    app.run("file.new", json!({"width": 40, "height": 30, "background": "transparent"})).unwrap();
+    let other = app.session.active().unwrap().doc.clone();
+    assert!(crate::canvas::ensure_filter_preview(&mut app, 1, &ctx).is_none(), "Fill must not preview on a different document");
+    assert_eq!(app.session.active().unwrap().doc, other);
+    assert_eq!(app.session.documents()[0].doc, doc);
+    crate::smart_filter_dialog::tests::cancel(&mut app, id);
+}
+
+#[test]
+fn solid_fill_preview_keeps_the_captured_channel_and_matches_confirmation() {
+    let mut app = app();
+    app.background_jobs = false;
+    app.run("channel.new", json!({"name": "Fill preview", "fill": "white"})).unwrap();
+    app.run("channel.target", json!({"channel": 0})).unwrap();
+    let st = app.session.active().unwrap();
+    let layer = st.active_layer.unwrap();
+    let pixels = st.doc.layer(layer).unwrap().surface().unwrap().clone();
+    let channel = st.doc.channels[0].surface.clone();
+    let id = open(&mut app);
+    set(&mut app, id, "contents", json!("color"));
+    set(&mut app, id, "color", json!("#000000"));
+    crate::dialogs::testing::show(&mut app);
+    let ctx = app.ctx().clone();
+    crate::canvas::ensure_filter_preview(&mut app, 0, &ctx).expect("a channel-targeted solid Fill previews");
+    let preview = app.filter_preview.as_ref().unwrap().result.clone().unwrap();
+    assert_ne!(preview.channels[0].surface, channel);
+    assert_eq!(app.session.active().unwrap().doc.channels[0].surface, channel);
+    assert_eq!(preview.layer(layer).unwrap().surface().unwrap(), &pixels);
+    confirm(&mut app, id);
+    let st = app.session.active().unwrap();
+    assert_eq!(st.doc.channels[0].surface, preview.channels[0].surface);
+    assert_eq!(st.doc.layer(layer).unwrap().surface().unwrap(), &pixels);
+}
+
+#[test]
+fn foreground_and_background_previews_keep_their_own_cmyk_inks() {
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
+    app.background_jobs = false;
+    app.run("file.new", json!({"width": 4, "height": 4, "mode": "cmyk", "depth": 32})).unwrap();
+    app.run(
+        "tools.setColors",
+        json!({
+            "foreground": "#000000", "foregroundCmyk": [0.2, 0.3, 0.4, 1.0],
+            "background": "#000000", "backgroundCmyk": [0.4, 0.3, 0.2, 1.0]
+        }),
+    )
+    .unwrap();
+    for contents in ["foreground", "background"] {
+        let id = open(&mut app);
+        set(&mut app, id, "contents", json!(contents));
+        crate::dialogs::testing::show(&mut app);
+        let ctx = app.ctx().clone();
+        crate::canvas::ensure_filter_preview(&mut app, 0, &ctx).expect("a CMYK fill previews");
+        let preview = app.filter_preview.as_ref().unwrap().result.clone().unwrap();
+        let layer = app.session.active().unwrap().active_layer.unwrap();
+        crate::dialogs::testing::confirm(&mut app, id).unwrap();
+        assert_eq!(app.session.active().unwrap().doc.layer(layer).unwrap().surface(), preview.layer(layer).unwrap().surface(), "{contents}");
+    }
+}
+
+#[test]
+fn pattern_and_selected_history_source_preview_match_confirmation() {
+    let mut app = app();
+    app.background_jobs = false;
+    app.run(COMMAND, json!({"contents": "color", "color": "#ff0000"})).unwrap();
+    let snapshot = app.run("history.newSnapshot", json!({"name": "red"})).unwrap()["snapshot"].as_u64().unwrap();
+    app.run(COMMAND, json!({"contents": "color", "color": "#0000ff"})).unwrap();
+    app.run("history.setSource", json!({"snapshot": snapshot})).unwrap();
+    let mut pattern = app.session.patterns.items[0].clone();
+    pattern.id = "preview-custom-pattern".into();
+    app.session.patterns.upsert(pattern.clone());
+    for contents in ["history", "pattern"] {
+        let before = app.session.active().unwrap().doc.clone();
+        let history = app.session.active().unwrap().history.current_id();
+        let id = open(&mut app);
+        set(&mut app, id, "contents", json!(contents));
+        if contents == "pattern" {
+            set(&mut app, id, "pattern", json!(pattern.id));
+        }
+        crate::dialogs::testing::show(&mut app);
+        let ctx = app.ctx().clone();
+        crate::canvas::ensure_filter_preview(&mut app, 0, &ctx).expect("Fill previews its real resources");
+        let preview = app.filter_preview.as_ref().unwrap().result.clone().unwrap();
+        let layer = app.session.active().unwrap().active_layer.unwrap();
+        let surface = preview.layer(layer).unwrap().surface().unwrap();
+        assert_ne!(surface, before.layer(layer).unwrap().surface().unwrap());
+        if contents == "history" {
+            assert!(close(surface.rgba(3, 3), [1.0, 0.0, 0.0, 1.0]));
+        }
+        assert_eq!(app.session.active().unwrap().doc, before);
+        assert_eq!(app.session.active().unwrap().history.current_id(), history);
+        confirm(&mut app, id);
+        assert_eq!(app.session.active().unwrap().doc.layer(layer).unwrap().surface().unwrap(), surface);
+    }
+}
+
+#[test]
+fn gradient_preview_uses_the_layer_command_and_matches_ok() {
+    let mut app = app();
+    app.background_jobs = false;
+    app.run("select.rect", json!({"x": 4, "y": 3, "width": 20, "height": 15})).unwrap();
+    let before = app.session.active().unwrap().doc.clone();
+    let history = app.session.active().unwrap().history.current_id();
+    let id = open(&mut app);
+    for (key, value) in [("contents", json!("gradient")), ("style", json!("radial")), ("scale", json!(175)), ("reverse", json!(true))] {
+        set(&mut app, id, key, value);
+    }
+    crate::dialogs::testing::show(&mut app);
+    let ctx = app.ctx().clone();
+    crate::canvas::ensure_filter_preview(&mut app, 0, &ctx).expect("gradient previews");
+    let preview = app.filter_preview.as_ref().unwrap().result.clone().unwrap();
+    let pixels = photocraft_compose::flatten(&preview);
+    assert_eq!(app.session.active().unwrap().doc, before);
+    assert_eq!(app.session.active().unwrap().history.current_id(), history);
+    confirm(&mut app, id);
+    assert_eq!(photocraft_compose::flatten(&app.session.active().unwrap().doc).px, pixels.px);
+    app.run("edit.undo", json!({})).unwrap();
+    assert_eq!(app.session.active().unwrap().doc, before);
+}
+
+#[test]
+fn content_aware_preview_matches_the_fill_without_editing_first() {
+    let mut app = app();
+    app.background_jobs = false;
+    app.run(COMMAND, json!({"contents": "color", "color": "#336699"})).unwrap();
+    app.run("select.rect", json!({"x": 15, "y": 10, "width": 6, "height": 6})).unwrap();
+    app.run(COMMAND, json!({"contents": "white"})).unwrap();
+    let before = app.session.active().unwrap().doc.clone();
+    let history = app.session.active().unwrap().history.current_id();
+    let id = open(&mut app);
+    set(&mut app, id, "contents", json!("contentAware"));
+    set(&mut app, id, "colorAdaptation", json!(false));
+    crate::dialogs::testing::show(&mut app);
+    let ctx = app.ctx().clone();
+    crate::canvas::ensure_filter_preview(&mut app, 0, &ctx).expect("content-aware Fill previews");
+    let preview = app.filter_preview.as_ref().unwrap().result.clone().unwrap();
+    let layer = app.session.active().unwrap().active_layer.unwrap();
+    let surface = preview.layer(layer).unwrap().surface().unwrap();
+    assert!(close(surface.rgba(17, 12), [0.2, 0.4, 0.6, 1.0]));
+    assert_eq!(app.session.active().unwrap().doc, before);
+    assert_eq!(app.session.active().unwrap().history.current_id(), history);
+    confirm(&mut app, id);
+    assert_eq!(app.session.active().unwrap().doc.layer(layer).unwrap().surface().unwrap(), surface);
+}
+
+#[test]
+fn gradient_fill_creates_an_editable_masked_layer_and_undo_removes_it() {
+    use photocraft_doc::{Fill, LayerContent};
+
+    let mut app = app();
+    app.run("select.rect", json!({"x": 4, "y": 3, "width": 20, "height": 15})).unwrap();
+    let st = app.session.active().unwrap();
+    let original = st.active_layer.unwrap();
+    let pixels = st.doc.layer(original).unwrap().surface().unwrap().clone();
+    let layers = st.doc.layers.len();
+    let history = st.history.past_len();
+    fill(
+        &mut app,
+        json!({
+            "contents": "gradient", "from": "#ff0000", "to": "#0000ff",
+            "style": "radial", "angle": 35, "scale": 175, "reverse": true
+        }),
+    );
+    let st = app.session.active().unwrap();
+    let made = st.active_layer.unwrap();
+    let layer = st.doc.layer(made).unwrap();
+    assert_ne!(made, original);
+    assert!(matches!(layer.content, LayerContent::Fill(Fill::Gradient { .. })));
+    let mask = layer.mask.as_ref().expect("the selection masks the new gradient");
+    assert!(mask.surface.sample_channel(8, 8, 0) > mask.surface.sample_channel(30, 25, 0));
+    assert_eq!(st.doc.layer(original).unwrap().surface().unwrap(), &pixels);
+    assert_eq!(st.doc.layers.len(), layers + 1);
+    assert_eq!(st.history.past_len(), history + 1);
+    assert_eq!(st.action_timeline.steps().last().unwrap().command.as_deref(), Some(GRADIENT));
+    let params = &st.action_timeline.steps().last().unwrap().params;
+    assert_eq!(params["style"], "radial");
+    assert_eq!(params["scale"], 1.75, "the percent shown in Fill reaches the layer command as a fraction");
+
+    app.run("gradient.fill.set", json!({"layer": made.0, "angle": 70})).unwrap();
+    app.run("edit.undo", json!({})).unwrap();
+    app.run("edit.undo", json!({})).unwrap();
+    let st = app.session.active().unwrap();
+    assert_eq!(st.doc.layers.len(), layers);
+    assert_eq!(st.doc.layer(original).unwrap().surface().unwrap(), &pixels);
+}
+
+#[test]
+fn cancelling_gradient_fill_creates_no_layer_or_timeline_feature() {
+    let mut app = app();
+    let st = app.session.active().unwrap();
+    let (doc, history, steps) = (st.doc.clone(), st.history.current_id(), st.action_timeline.steps().len());
+    let id = open(&mut app);
+    set(&mut app, id, "contents", json!("gradient"));
+    set(&mut app, id, "from", json!("#33cc66"));
+    crate::smart_filter_dialog::tests::cancel(&mut app, id);
+    let st = app.session.active().unwrap();
+    assert_eq!(st.doc, doc);
+    assert_eq!(st.history.current_id(), history);
+    assert_eq!(st.action_timeline.steps().len(), steps);
+}
+
+#[test]
+fn recorded_fill_preserves_target_inks_precision_and_hidden_options() {
+    let mut app = app();
+    let recorded = json!({
+        "contents": "color", "color": "#33cc66", "colorCmyk": [0.2, 0.3, 0.4, 0.5],
+        "mode": "multiply", "opacity": 37.5, "preserveTransparency": true,
+        "target": "pixels", "seed": 123
+    });
+    let id = crate::actions::open_recorded_editor(&mut app, COMMAND, &recorded).unwrap();
+    crate::dialogs::testing::show(&mut app);
+    let fields = app.framework.dialogs.get_by_id::<HostedParamDialog>(id).unwrap().fields();
+    let params = recorded_params(fields);
+    for key in ["contents", "color", "mode", "opacity", "preserveTransparency", "target", "seed"] {
+        assert_eq!(params[key], recorded[key], "{key} survives the recorded editor");
+    }
+    let inks: [f32; 4] = serde_json::from_value(params["colorCmyk"].clone()).unwrap();
+    assert_eq!(inks, [0.2, 0.3, 0.4, 0.5], "the engine's native ink components survive");
+    let ctx = app.ctx().clone();
+    assert!(app.framework.dialogs.set_json_field(&ctx, id, "contents", json!("gradient")).is_err(), "a pixel fill cannot become a layer-creation command");
+}
+
 /// The Blend row's ids reach the engine, and opacity and Preserve Transparency apply.
 #[test]
 fn mode_opacity_and_preserve_transparency() {

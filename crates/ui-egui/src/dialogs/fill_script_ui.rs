@@ -41,6 +41,16 @@ fn script_of(key: &str) -> &str {
     key.strip_prefix(PREFIX).unwrap_or_default()
 }
 
+/// The script dialog previews the complete fill, including its captured path and script values.
+pub(crate) fn preview_params(app: &PhotocraftApp, key: &str, fields: &DialogFields) -> Option<Value> {
+    let held = captured(app, key);
+    let st = app.session.active()?;
+    if held.get("document").and_then(Value::as_u64) != Some(st.doc.id.0) || held.get("layer").is_some_and(|layer| layer != &json!(st.active_layer)) {
+        return None;
+    }
+    Some(params(script_of(key), fields, held.get("fill")?))
+}
+
 /// The label of a script value.
 fn label(key: &str) -> Label {
     Label::from(match key {
@@ -115,6 +125,7 @@ fn symmetry_types() -> Vec<(String, Label)> {
 fn rows(script: &str, controls: &[Control], has_path: bool) -> Vec<Param> {
     let presets = PRESETS.iter().map(|(k, l)| (k.to_string(), Label::from(tl!(l)))).collect();
     let mut rows = vec![
+        Param::content_line("__sampleNote", tl!("Pattern sample; see the canvas for the fill preview.")),
         Param::new("preset", tl!("Preset:"), ParamKind::choice(presets, Some("default".into())))
             .disabled_options(["load", "save", "delete"])
             .separated_at(1)
@@ -248,6 +259,7 @@ pub fn params(script: &str, f: &DialogFields, fill: &Value) -> Value {
 
 /// OK: fill with the script's values, remembered for the next time once the fill succeeded.
 pub(crate) fn run(app: &mut PhotocraftApp, ctx: &egui::Context, result: ParamResult) {
+    app.filter_preview = None;
     let held = captured(app, &result.key);
     let p = params(script_of(&result.key), &result.fields, held.get("fill").unwrap_or(&Value::Null));
     match app.run(super::fill_ui::COMMAND, p) {

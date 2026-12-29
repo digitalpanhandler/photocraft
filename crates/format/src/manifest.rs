@@ -42,6 +42,11 @@ pub struct DocM {
     #[serde(default)]
     pub ruler_origin: [f64; 2],
     pub selection: Option<SurfaceM>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sketches: Vec<photocraft_doc::sketch::Sketch>,
+    /// Font bytes for editable sketch text, keyed by sketch and text identity.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sketch_text_fonts: Vec<(String, u64, Hash)>,
     pub metadata: MetadataM,
     pub global_light: GlobalLight,
     /// Saved paths (Paths panel).
@@ -86,6 +91,8 @@ pub struct DocM {
     /// Window › Timeline.
     #[serde(default)]
     pub timeline: Option<photocraft_doc::Timeline>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_timeline: Option<ActionTimelineM>,
     /// The JPEG quality / WebP encoding File › Save reuses.
     #[serde(default, skip_serializing_if = "photocraft_doc::FileEncoding::is_empty")]
     pub file_encoding: photocraft_doc::FileEncoding,
@@ -101,6 +108,28 @@ pub struct DocM {
     /// Web slices (user and layer-based; layer ids are remapped on load).
     #[serde(default, skip_serializing_if = "photocraft_doc::Slices::is_empty")]
     pub slices: photocraft_doc::Slices,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActionTimelineM {
+    pub version: u32,
+    pub cursor: usize,
+    pub next_id: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection_source: Option<u64>,
+    pub layers: photocraft_doc::action_timeline::SavedLayers,
+    pub steps: Vec<ActionStepM>,
+    pub checkpoints: Vec<DocM>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActionStepM {
+    #[serde(flatten)]
+    pub action: photocraft_doc::action_timeline::SavedAction,
+    pub before: usize,
+    pub after: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sketch_text_font: Option<Hash>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

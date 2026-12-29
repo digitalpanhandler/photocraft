@@ -23,6 +23,176 @@ fn rebuild(bytes: &[u8], f: impl Fn(&str, Vec<u8>) -> Option<Vec<u8>>) -> Vec<u8
 }
 
 #[test]
+fn sketches_roundtrip_and_reject_missing_edges_duplicate_vertices_and_invalid_sizes() {
+    use photocraft_doc::sketch::{Corner, CornerKind, Sketch, SketchEntity, SketchPoint, Vertex};
+    let mut doc = rich_doc(ColorMode::Rgb, SampleType::U8);
+    doc.sketches.push(Sketch {
+        id: "Outline".into(),
+        name: "Outer boundary".into(),
+        visible: true,
+        points: Vec::new(),
+        entities: Vec::new(),
+        texts: Vec::new(),
+        text_id_high_water: 0,
+        vertices: [[1.0, 1.0], [30.0, 1.0], [30.0, 30.0], [1.0, 30.0]].into_iter().zip(1..).map(|(point, id)| Vertex { id, point }).collect(),
+        corners: vec![Corner { edges: [4, 1], kind: CornerKind::Fillet, size: 5.0, end_radii: [0.0; 2] }],
+    });
+    doc.sketches.push(Sketch {
+        id: "Entity Loop".into(),
+        name: String::new(),
+        visible: false,
+        points: [[2.0, 2.0], [20.0, 2.0], [20.0, 20.0]].into_iter().zip(1..).map(|(point, id)| SketchPoint { id, point }).collect(),
+        entities: vec![
+            SketchEntity::Line { id: 10, from: 1, to: 2 },
+            SketchEntity::Arc { id: 11, from: 2, to: 3, center: [20.0, 11.0], clockwise: true },
+            SketchEntity::Line { id: 12, from: 3, to: 1 },
+        ],
+        texts: Vec::new(),
+        text_id_high_water: 0,
+        vertices: Vec::new(),
+        corners: Vec::new(),
+    });
+    let bytes = save_to_bytes(&doc, &SaveOptions::default()).unwrap();
+    assert_eq!(load_from_bytes(&bytes).unwrap(), doc);
+    let legacy = rebuild(&bytes, |name, data| {
+        if name != "manifest.json" {
+            return Some(data);
+        }
+        let mut manifest: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        for sketch in manifest["document"]["sketches"].as_array_mut().unwrap() {
+            let sketch = sketch.as_object_mut().unwrap();
+            sketch.remove("name");
+            sketch.remove("visible");
+        }
+        Some(serde_json::to_vec(&manifest).unwrap())
+    });
+    let mut expected = doc.clone();
+    for sketch in &mut expected.sketches {
+        sketch.name.clear();
+        sketch.visible = false;
+    }
+    assert_eq!(load_from_bytes(&legacy).unwrap(), expected, "older documents keep their identifier as the display name and construction hidden");
+    for (pointer, value) in [
+        ("/name", serde_json::json!("bad\nname")),
+        ("/visible", serde_json::json!("false")),
+        ("/vertices/1/id", serde_json::json!(1)),
+        ("/vertices/0/id", serde_json::json!(0)),
+        ("/corners/0/edges/1", serde_json::json!(99)),
+        ("/corners/0/size", serde_json::json!(0)),
+        ("/corners/0/end_radii/0", serde_json::json!(-1)),
+        ("/corners/0/end_radii/0", serde_json::json!(1)),
+        ("/corners/0/end_radii/0", serde_json::json!(10001)),
+        ("/corners/0/end_radii", serde_json::json!([0])),
+        ("/vertices/0/point/0", serde_json::Value::Null),
+    ] {
+        let bad = rebuild(&bytes, |name, data| {
+            if name != "manifest.json" {
+                return Some(data);
+            }
+            let mut manifest: serde_json::Value = serde_json::from_slice(&data).unwrap();
+            manifest["document"]["sketches"][0]["corners"][0]["end_radii"] = serde_json::json!([0, 0]);
+            *manifest["document"]["sketches"][0].pointer_mut(pointer).unwrap() = value.clone();
+            Some(serde_json::to_vec(&manifest).unwrap())
+        });
+        assert!(load_from_bytes(&bad).is_err(), "{pointer} must be rejected");
+    }
+    let bad = rebuild(&bytes, |name, data| {
+        if name != "manifest.json" {
+            return Some(data);
+        }
+        let mut manifest: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        let sketches = manifest["document"]["sketches"].as_array_mut().unwrap();
+        sketches.push(sketches[0].clone());
+        Some(serde_json::to_vec(&manifest).unwrap())
+    });
+    assert!(load_from_bytes(&bad).is_err(), "duplicate sketch identifiers must be rejected");
+}
+
+#[test]
+fn timeline_roundtrip_shares_checkpoint_storage_and_rejects_malformed_recipes() {
+    use photocraft_doc::action_timeline::{SavedAction, SavedLayers, SavedStep, SavedTimeline, VERSION};
+    use photocraft_doc::{Color, Document};
+    use photocraft_geom::Size;
+    use std::sync::Arc;
+
+    let mut doc = Document::with_background("Timeline", Size::new(8, 8), ColorMode::Rgb, SampleType::U8, Color::BLACK);
+    let (_, baseline) = PcraftWriter::new().save_zip(&doc, &SaveOptions::default()).unwrap();
+    let checkpoint = Arc::new(doc.clone());
+    let layers = SavedLayers { active: doc.top_layer(), selected: doc.top_layer().into_iter().collect() };
+    doc.action_timeline = Some(Arc::new(SavedTimeline {
+        version: VERSION,
+        cursor: 1,
+        next_id: 1,
+        selection_source: None,
+        layers: layers.clone(),
+        steps: vec![SavedStep {
+            action: SavedAction {
+                id: 0,
+                label: "Checkpoint".into(),
+                command: None,
+                params: serde_json::json!({}),
+                edits: Vec::new(),
+                enabled: true,
+                unsupported: Some("Checkpoint only".into()),
+                broken: None,
+                selection_source: None,
+                sketch_text: None,
+                before_layers: layers.clone(),
+                after_layers: layers,
+            },
+            before: checkpoint.clone(),
+            after: checkpoint,
+        }],
+    }));
+    let (bytes, stats) = PcraftWriter::new().save_zip(&doc, &SaveOptions::default()).unwrap();
+    assert_eq!(stats.tiles_total, baseline.tiles_total, "checkpoint pixels reuse native tile objects");
+    let loaded = load_from_bytes(&bytes).unwrap();
+    assert_eq!(loaded, doc);
+    let step = &loaded.action_timeline.as_ref().unwrap().steps[0];
+    assert!(Arc::ptr_eq(&step.before, &step.after), "repeated checkpoints load once");
+
+    for version in [1, 2] {
+        let legacy = rebuild(&bytes, |name, data| {
+            if name != "manifest.json" {
+                return Some(data);
+            }
+            let mut manifest: serde_json::Value = serde_json::from_slice(&data).unwrap();
+            manifest["document"]["action_timeline"]["version"] = serde_json::json!(version);
+            Some(serde_json::to_vec(&manifest).unwrap())
+        });
+        assert_eq!(load_from_bytes(&legacy).unwrap().action_timeline.as_ref().unwrap().version, version, "existing projects remain readable");
+    }
+
+    for (pointer, value) in [
+        ("/version", serde_json::json!(VERSION + 1)),
+        ("/cursor", serde_json::json!(2)),
+        ("/next_id", serde_json::json!(0)),
+        ("/layers/active", serde_json::json!(999999)),
+        ("/steps/0/after", serde_json::json!(999)),
+        ("/checkpoints/0/size/width", serde_json::json!(0)),
+        ("/checkpoints/0/action_timeline", serde_json::json!({})),
+        ("/selection_source", serde_json::json!(999)),
+        ("/steps/0/selection_source", serde_json::json!(0)),
+    ] {
+        let bad = rebuild(&bytes, |name, data| {
+            if name != "manifest.json" {
+                return Some(data);
+            }
+            let mut manifest: serde_json::Value = serde_json::from_slice(&data).unwrap();
+            let timeline = &mut manifest["document"]["action_timeline"];
+            match pointer {
+                "/checkpoints/0/action_timeline" => timeline["checkpoints"][0]["action_timeline"] = value.clone(),
+                "/selection_source" => timeline["selection_source"] = value.clone(),
+                "/steps/0/selection_source" => timeline["steps"][0]["selection_source"] = value.clone(),
+                _ => *timeline.pointer_mut(pointer).expect(pointer) = value.clone(),
+            }
+            Some(serde_json::to_vec(&manifest).unwrap())
+        });
+        assert!(load_from_bytes(&bad).is_err(), "{pointer} must not silently discard or execute a damaged timeline");
+    }
+}
+
+#[test]
 fn older_bundles_without_text_metadata_still_load() {
     let mut doc = rich_doc(ColorMode::Rgb, SampleType::U8);
     let bytes = save_to_bytes(&doc, &SaveOptions::default()).unwrap();

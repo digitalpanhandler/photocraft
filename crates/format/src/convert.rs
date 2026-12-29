@@ -17,6 +17,21 @@ use crate::manifest::{
 };
 use crate::{FormatError, Result};
 
+fn validate_sketches(sketches: &[photocraft_doc::sketch::Sketch]) -> Result<()> {
+    use photocraft_doc::sketch::Sketch;
+    if sketches.len() > Sketch::MAX_SKETCHES {
+        return Err(FormatError::LimitExceeded("too many sketches".into()));
+    }
+    let mut ids = std::collections::BTreeSet::new();
+    for sketch in sketches {
+        sketch.validate().map_err(FormatError::corrupt)?;
+        if !ids.insert(&sketch.id) {
+            return Err(FormatError::corrupt("duplicate sketch identifier"));
+        }
+    }
+    Ok(())
+}
+
 /// Deepest group nesting a bundle may hold — the one nesting limit every consumer of the layer
 /// tree shares; see [`photocraft_doc::MAX_GROUP_DEPTH`].
 pub use photocraft_doc::MAX_GROUP_DEPTH;
@@ -294,6 +309,8 @@ fn shown_gray_from_legacy(ch: &mut AlphaChannel) {
 /// Build native document manifest data, sending durable conversion provenance through the same bounded content sink as
 /// other stored data.
 pub(crate) fn doc_m(d: &Document, sink: &mut dyn Sink) -> Result<DocM> {
+    check_nesting(&d.layers)?;
+    validate_sketches(&d.sketches)?;
     let import_conversion = d.metadata.import_conversion.as_deref().map(|report| crate::import_conversion::to_manifest(report, sink)).transpose()?;
     Ok(DocM {
         id: d.id.0,
@@ -309,6 +326,12 @@ pub(crate) fn doc_m(d: &Document, sink: &mut dyn Sink) -> Result<DocM> {
         guides: d.guides.clone(),
         ruler_origin: d.ruler_origin,
         selection: d.selection.as_ref().map(|s| surface_m(s, sink)),
+        sketches: d.sketches.clone(),
+        sketch_text_fonts: d
+            .sketches
+            .iter()
+            .flat_map(|sketch| sketch.texts.iter().map(|text| (sketch.id.clone(), text.id, sink.blob(&text.font_data))).collect::<Vec<_>>())
+            .collect(),
         metadata: MetadataM {
             import_conversion,
             xmp: d.metadata.xmp.as_deref().map(str::to_owned),
@@ -353,6 +376,7 @@ pub(crate) fn doc_m(d: &Document, sink: &mut dyn Sink) -> Result<DocM> {
         duotone: d.duotone.clone(),
         variables: d.variables.clone(),
         timeline: d.timeline.clone(),
+        action_timeline: d.action_timeline.as_deref().map(|timeline| crate::action_timeline::save(timeline, d, sink)).transpose()?,
         file_encoding: d.file_encoding,
         layer_comps: d.layer_comps.iter().map(|c| comp_m(c, sink)).collect(),
         last_applied_comp: d.last_applied_comp,
@@ -828,6 +852,23 @@ impl Loader<'_> {
             }
         }
         let id = if self.preserve_ids { DocId(m.id) } else { DocId::fresh() };
+        let mut sketches = m.sketches.clone();
+        let mut resources = std::collections::BTreeMap::new();
+        for (sketch, id, hash) in &m.sketch_text_fonts {
+            if resources.insert((sketch.as_str(), *id), hash).is_some() {
+                return Err(FormatError::corrupt("duplicate sketch text font resource"));
+            }
+        }
+        for sketch in &mut sketches {
+            for text in &mut sketch.texts {
+                let hash = resources.remove(&(sketch.id.as_str(), text.id)).ok_or_else(|| FormatError::corrupt("missing sketch text font resource"))?;
+                text.font_data = self.fetch.blob_bounded(hash, 64 * 1024 * 1024)?;
+            }
+        }
+        if !resources.is_empty() {
+            return Err(FormatError::corrupt("unreferenced sketch text font resource"));
+        }
+        validate_sketches(&sketches)?;
         let mut doc = Document {
             id,
             name: m.name.clone(),
@@ -842,6 +883,7 @@ impl Loader<'_> {
             guides: m.guides.clone(),
             ruler_origin: m.ruler_origin,
             selection: self.opt_surface(&m.selection)?,
+            sketches,
             metadata: md,
             global_light: m.global_light,
             paths,
@@ -857,6 +899,7 @@ impl Loader<'_> {
             duotone: m.duotone.clone(),
             variables,
             timeline: m.timeline.clone(),
+            action_timeline: None,
             file_encoding: m.file_encoding,
             layer_comps,
             last_applied_comp: m.last_applied_comp,
@@ -894,6 +937,7 @@ impl Loader<'_> {
             let pixels = doc.layer(layer)?.surface()?.clone();
             Some(ColorIndices { layer, pixels, indices: self.surface(&c.indices).ok()? })
         });
+        doc.action_timeline = m.action_timeline.as_ref().map(|timeline| crate::action_timeline::load(timeline, &doc, self)).transpose()?;
         Ok(doc)
     }
 

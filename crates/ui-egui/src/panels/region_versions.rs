@@ -131,7 +131,7 @@ fn options_bar_of(app: &PhotocraftApp, transform: Option<u64>) -> u64 {
     // A Layer Style page that a drag on the image edits puts its hint in the bar: the Gradient Overlay and Drop Shadow
     // one, or the Satin one. A page change runs no command, so each hint is in the version.
     let hint = (crate::layer_style::canvas_drag_hint(app), crate::dialogs::canvas_input::drag_hint(app));
-    let view = (bar_view(app), new_type_size(app));
+    let view = (bar_view(app), new_type_size(app), crate::sketch_ui::view_key(app));
     version(app, (view, sessions, shown, brush(app), colours(app), gesture, paths, right_end, app.session.prefs().workspace.narrow_options_bar(), hint))
 }
 
@@ -263,6 +263,9 @@ pub(crate) fn panel(app: &PhotocraftApp, id: &str) -> u64 {
             // changes (#17889, #20038).
             let transform_hold = super::layers::transform_hold(app);
             version(app, (app.canvas_hover_layer, fonts, shown_edits(app).tracked, requests, crop, monitor, shut, transform_hold, refusals(app)))
+        }
+        "sketches" => {
+            version(app, (&app.ui.sketch.selected, app.ui.sketch.workspace.as_ref().map(|workspace| (workspace.document, &workspace.sketch)), refusals(app)))
         }
         "info" => {
             let crop = crate::crop_ui::info_size(app).map(|size| size.map(f64::to_bits));
@@ -712,6 +715,7 @@ pub(crate) fn canvas(app: &PhotocraftApp) -> u64 {
         task_bars,
         zoom_held,
         crate::type_tool::ignored_words(app),
+        crate::sketch_ui::view_key(app),
     );
     let opening = crate::jobs_ui::open_tabs(app);
     let opening = ProjectedSequence { len: opening.len(), items: opening.iter().map(|(job, _, fraction)| (*job, (*fraction).map(f32::to_bits))) };

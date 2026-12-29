@@ -115,6 +115,37 @@ fn cancel_in_the_script_dialog_fills_nothing() {
 }
 
 #[test]
+fn script_preview_uses_edited_parameters_without_filling_until_ok() {
+    let mut app = app();
+    app.background_jobs = false;
+    let before = app.session.active().unwrap().doc.clone();
+    let history = past(&app);
+    fill_with_script(&mut app, "brickFill");
+    let id = newest(&app);
+    set(&mut app, id, "spacing", json!(20));
+    pass(&mut app);
+    let ctx = app.ctx().clone();
+    crate::canvas::ensure_filter_preview(&mut app, 0, &ctx).expect("script previews its actual parameters");
+    let preview = app.filter_preview.as_ref().unwrap().result.clone().unwrap();
+    let layer = app.session.active().unwrap().active_layer.unwrap();
+    assert_eq!(app.session.active().unwrap().doc, before);
+    assert_eq!(past(&app), history);
+    confirm(&mut app, id);
+    assert_eq!(app.session.active().unwrap().doc.layer(layer).unwrap().surface(), preview.layer(layer).unwrap().surface());
+    assert_eq!(past(&app), history + 1);
+    let confirmed = app.session.active().unwrap().doc.clone();
+    fill_with_script(&mut app, "brickFill");
+    let id = newest(&app);
+    set(&mut app, id, "spacing", json!(5));
+    pass(&mut app);
+    crate::canvas::ensure_filter_preview(&mut app, 0, &ctx).expect("a second script preview");
+    cancel(&mut app, id);
+    assert!(app.filter_preview.is_none());
+    assert_eq!(app.session.active().unwrap().doc, confirmed);
+    assert_eq!(past(&app), history + 1);
+}
+
+#[test]
 fn preset_default_sets_the_factory_values_and_an_edit_turns_it_custom() {
     let mut app = app();
     fill_with_script(&mut app, "brickFill");

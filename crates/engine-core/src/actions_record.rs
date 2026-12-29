@@ -116,6 +116,8 @@ pub(crate) struct Before {
     /// a layer command acts on the whole selection ([`crate::layer_multi_cmds::targets`]).
     selected: Vec<LayerId>,
     history: Option<(DocId, u64)>,
+    action_timeline: Option<crate::action_timeline::ActionTimeline>,
+    timeline_state: Option<Box<crate::DocState>>,
 }
 
 impl Before {
@@ -126,6 +128,10 @@ impl Before {
                 active_layer: st.active_layer,
                 selected: st.selected_layers().to_vec(),
                 history: Some((st.doc.id, st.history.current_id())),
+                action_timeline: (!s.action_timeline_replaying).then(|| st.action_timeline.clone()),
+                timeline_state: (!s.action_timeline_replaying
+                    && (s.action_timeline_edit.is_some() || st.action_timeline.cursor() < st.action_timeline.steps().len() || !st.doc.sketches.is_empty()))
+                .then(|| Box::new(st.clone())),
             },
             None => Self::default(),
         }
@@ -140,6 +146,14 @@ impl Before {
         let doc = self.doc.clone()?;
         let history = self.history?;
         (history.0 == doc.id).then_some((doc, LayerTarget { active: self.active_layer, selected: self.selected.clone() }, history.1))
+    }
+
+    pub(crate) fn action_timeline(&self) -> Option<&crate::action_timeline::ActionTimeline> {
+        self.action_timeline.as_ref()
+    }
+
+    pub(crate) fn timeline_state(&self) -> Option<&crate::DocState> {
+        self.timeline_state.as_deref()
     }
 }
 

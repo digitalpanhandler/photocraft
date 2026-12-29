@@ -388,6 +388,7 @@ pub fn has_dialog(command: &str) -> bool {
         // A new filter layer asks for its filter's parameters (#11408).
         || command.starts_with(photocraft_engine::filter_layer::NEW_PREFIX)
         || command.starts_with("select.modify.")
+        || command.starts_with("sketch.") && command != "sketch.list"
         || PREVIEWED.contains(&command)
         || matches!(
             command,
@@ -544,6 +545,9 @@ fn remember_run(app: &mut PhotocraftApp, command: &str, passed: &Value) {
 /// The rows of `command`'s dialog for the parameter notation `spec`: the framework's parse of it,
 /// then the app's rows (documents, angle dials, units, the rows only the open document can fill).
 pub(crate) fn params(app: &mut PhotocraftApp, command: &str, spec: &str) -> Vec<Param> {
+    if command.starts_with("sketch.") {
+        return crate::sketch_ui::params(app, command, spec);
+    }
     let filter = filter_of(command);
     let command = filter.as_ref();
     let documents = document_keys(spec);
@@ -1519,6 +1523,9 @@ fn color_settings_greying(params: &[Param], fields: &DialogFields) -> Vec<Param>
 /// Opens `command`'s schema dialog using the current settings and editing target. The dialog's key
 /// is the command; Match Color captures its destination document and layer.
 pub fn open(app: &mut PhotocraftApp, command: &str) -> Result<DialogId, String> {
+    if command.starts_with("sketch.") {
+        return crate::sketch_ui::open_default(app, command);
+    }
     // Render's drawings on a locked layer: an alert explains the lock instead of opening the dialog. The error
     // stays English for automation; the status bar translates it (`translated_refusal`).
     if let Some(message) = crate::enable_rules::locked_dialog_refusal(app, command) {
@@ -1919,6 +1926,9 @@ fn export_to_files_params(command: &str, map: &mut Map<String, Value>) {
 /// document choices as indices, and Radial Blur's centre as `centerX` / `centerY` and its Amount as
 /// the whole number shown. The preview and OK both build their parameters here, so they cannot differ.
 pub(crate) fn command_params(command: &str, fields: &DialogFields) -> Value {
+    if command == crate::fill_ui::COMMAND {
+        return crate::fill_ui::recorded_params(fields);
+    }
     let mut map = match serde_json::to_value(fields) {
         Ok(Value::Object(map)) => map,
         _ => Map::new(),
@@ -2093,6 +2103,13 @@ pub(crate) fn check(app: &mut PhotocraftApp, result: &ParamResult) -> Result<(),
     crate::dialogs::define_name::check(app, &result.key, &fields)?;
     validate_match_color_destination(app, &result.key, &destination, &fields).map_err(Label::from)?;
     let mut params = command_params(&result.key, &result.fields);
+    if result.key.starts_with("sketch.") {
+        let doc = &app.session.active().ok_or_else(|| Label::from(tl!("Open a document first.")))?.doc;
+        if fields.get("__sketchDocument").and_then(Value::as_u64) != Some(doc.id.0) {
+            return Err(Label::from(tl!("The active document changed. Return to the original document or reopen the dialog.")));
+        }
+        photocraft_engine::sketch::validate_params(doc, &result.key, &params).map_err(|error| Label::from(error.to_string()))?;
+    }
     if result.key == super::calculations_ui::COMMAND {
         crate::view_cmds::dialogs::resolve_calculations_sources(app, &destination, &mut params).map_err(Label::from)?;
     }
@@ -2937,6 +2954,29 @@ pub(crate) fn preview_document_for_target(
     color: &ColorSettings,
     tool_colors: Option<([f32; 4], [f32; 4])>,
 ) -> Option<Document> {
+    preview_document_with_resources(doc, active, command, params, k, cancel, target, documents, color, tool_colors, None)
+}
+
+/// Resources the Fill command reads outside the document, captured before dispatching its preview.
+pub(crate) struct FillPreviewResources {
+    pub pattern: Option<photocraft_doc::Pattern>,
+    pub history: Option<Arc<Document>>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn preview_document_with_resources(
+    doc: &Document,
+    active: Option<photocraft_doc::LayerId>,
+    command: &str,
+    params: &Value,
+    k: u32,
+    cancel: Option<&photocraft_engine::jobs::JobCtx>,
+    target: photocraft_engine::channel_cmds::ChannelTarget,
+    documents: &[Arc<Document>],
+    color: &ColorSettings,
+    tool_colors: Option<([f32; 4], [f32; 4])>,
+    fill: Option<FillPreviewResources>,
+) -> Option<Document> {
     // Warp Text renders the type again from the layer model (font size, position), which a
     // reduced proxy doesn't scale: it runs at full size and the result is reduced (#218).
     // Round Corners' radius is in document pixels of a path the proxy does not scale, so it runs at full size too.
@@ -2987,6 +3027,18 @@ pub(crate) fn preview_document_for_target(
     s.set_inline_job_ctx(cancel.cloned());
     let doc_id = proxy.id;
     s.add_document(proxy, None);
+    if let Some(fill) = fill {
+        if let Some(pattern) = fill.pattern {
+            s.patterns.upsert(pattern);
+        }
+        if let Some(history) = fill.history {
+            // The scratch session's opening snapshot becomes the exact selected history source.
+            let snapshot = s.active_mut()?.snapshots_mut().first_mut()?;
+            snapshot.doc = history;
+            p.as_object_mut()?.remove("state");
+            p.as_object_mut()?.remove("snapshot");
+        }
+    }
     // Bitmap's Output resolution resamples the image: the preview keeps the canvas's size and
     // resolution, so its dots and halftone screen show at their printed size (#5559).
     if command == crate::bitmap_dialog::COMMAND
@@ -3211,6 +3263,8 @@ pub struct FilterPreviewKey {
     /// The scratch read-error generation (`crate::scratch_reads`): a tile that fails to read and recovers changes
     /// the pixels without a new revision, and a preview computed during the error must not be kept.
     pub scratch: u64,
+    /// External Fill resources can change without a document edit.
+    pub fill_resources: u64,
 }
 
 #[cfg(test)]

@@ -26,6 +26,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+mod action_timeline;
 pub mod atomic;
 pub mod autosave;
 mod convert;
@@ -141,7 +142,8 @@ pub struct LoadOptions {
     /// ([`total_budget`]).
     pub max_total_bytes: u64,
     /// Keep document and layer ids from the file (the id counter is advanced
-    /// past them). When `false`, fresh ids are assigned.
+    /// past them). When `false`, fresh ids are assigned; documents with an action timeline
+    /// are refused because arbitrary command references cannot yet be remapped.
     pub preserve_ids: bool,
     /// Longest canvas side the manifest may declare (Photoshop's PSB limit, as for PSD and
     /// `file.new`).

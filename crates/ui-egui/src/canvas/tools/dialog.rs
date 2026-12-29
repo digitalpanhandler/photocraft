@@ -8,7 +8,7 @@ use craft::behavior::PointerButton;
 use craft::behavior::cursor::{Cursor, PaintedCursor};
 use craft::behavior::value::CancelReason;
 use craft::keymap::Mods;
-use craft::ui::canvas::{CanvasTool, ToolAction, ToolContext, ToolPath, ToolPointer};
+use craft::ui::canvas::{CanvasTool, ToolAccess, ToolAction, ToolContext, ToolKey, ToolPath, ToolPointer};
 use craft::ui::primitives::Draw;
 use craft::ui::runtime::sampler::{self, CanvasGesture};
 
@@ -104,11 +104,15 @@ impl DialogTool<'_> {
 
 impl CanvasTool for DialogTool<'_> {
     fn takes(&self, button: PointerButton, _mods: Mods) -> bool {
-        button == PointerButton::Primary || (button == PointerButton::Secondary && self.sample_pasteboard)
+        button == PointerButton::Primary || (button == PointerButton::Secondary && (self.sample_pasteboard || self.pick == DialogPick::Sketch))
     }
 
     fn press(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) -> ToolAction {
         let at = doc_point(pointer, cx);
+        if pointer.button == PointerButton::Secondary && self.pick == DialogPick::Sketch && self.scope.with_app(crate::sketch_ui::cancel_tool) {
+            *self.state = DialogTools::default();
+            return ToolAction::Done;
+        }
         let sampled_pasteboard = self.pick_pasteboard(at, pointer, cx);
         if pointer.button == PointerButton::Secondary {
             // The secondary press on the image is let through to the canvas menu only under the foreground or
@@ -145,6 +149,10 @@ impl CanvasTool for DialogTool<'_> {
                 }
                 // Every press is the box's while Match Font is open: the window is modal.
                 DialogPick::MatchFontBox => (match_font_ui::press(app, at, match_font_ui::reach(cx, pointer.pos)), false),
+                DialogPick::Sketch => {
+                    let dragged = crate::sketch_ui::begin_drag(app, at, match_font_ui::reach(cx, pointer.pos));
+                    if dragged { (true, false) } else { (crate::sketch_ui::pick(app, at, match_font_ui::reach(cx, pointer.pos), mods.shift), true) }
+                }
             }
         });
         if !took {
@@ -195,9 +203,17 @@ impl CanvasTool for DialogTool<'_> {
                     state.phase = Some(drag);
                 }
             }
+            DialogPick::Sketch => crate::sketch_ui::drag(app, at, match_font_ui::reach(cx, pointer.pos), pointer.mods.shift),
             // The pipettes keep sampling while the button is held.
             _ => canvas_input::resample(app, pick, at, mods),
         });
+    }
+
+    fn hover(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
+        if self.pick == DialogPick::Sketch {
+            let at = doc_point(pointer, cx);
+            self.scope.with_app(|app| crate::sketch_ui::hover(app, at, match_font_ui::reach(cx, pointer.pos), pointer.mods.shift));
+        }
     }
 
     fn release(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
@@ -223,15 +239,32 @@ impl CanvasTool for DialogTool<'_> {
             if pick == DialogPick::MatchFontBox {
                 match_font_ui::release(app, at);
             }
+            if pick == DialogPick::Sketch {
+                crate::sketch_ui::finish_drag(app, at, match_font_ui::reach(cx, pointer.pos), pointer.mods.shift);
+            }
             canvas_input::release(app, pick);
         });
         self.state.press = None;
         self.state.pick = None;
     }
 
-    fn cancel(&mut self, _reason: CancelReason, _cx: &mut ToolContext<'_>) {
+    fn key(&mut self, key: &ToolKey, _cx: &mut ToolContext<'_>) -> bool {
+        if matches!(key, ToolKey::Cancel) && self.pick == DialogPick::Sketch && self.scope.with_app(crate::sketch_ui::cancel_tool) {
+            *self.state = DialogTools::default();
+            return true;
+        }
+        false
+    }
+
+    fn cancel(&mut self, reason: CancelReason, _cx: &mut ToolContext<'_>) {
         if self.pick == DialogPick::MatchFontBox {
             self.scope.with_app(match_font_ui::cancel_drag);
+        } else if self.pick == DialogPick::Sketch {
+            if reason == CancelReason::Escape {
+                self.scope.with_app(crate::sketch_ui::cancel_tool);
+            } else {
+                self.scope.with_app(crate::sketch_ui::cancel_drag);
+            }
         }
         *self.state = DialogTools::default();
     }
@@ -244,23 +277,30 @@ impl CanvasTool for DialogTool<'_> {
     /// gradient's offset) follow every move from the press, so a move of a pixel or two moves it, as production's dialog
     /// drags; none of them reads a click.
     fn takes_every_move(&self) -> bool {
-        self.state.press.is_some()
-            && matches!(
-                self.pick,
-                DialogPick::PatternPhase
-                    | DialogPick::ShadowDrag
-                    | DialogPick::SatinDrag
-                    | DialogPick::GradientDrag
-                    | DialogPick::MatchFontBox
-                    | DialogPick::PatternOverlayDrag
-            )
+        self.pick == DialogPick::Sketch
+            || self.state.press.is_some()
+                && matches!(
+                    self.pick,
+                    DialogPick::PatternPhase
+                        | DialogPick::ShadowDrag
+                        | DialogPick::SatinDrag
+                        | DialogPick::GradientDrag
+                        | DialogPick::MatchFontBox
+                        | DialogPick::PatternOverlayDrag
+                )
     }
 
     /// Match Font's box and the veil around it.
     fn paint(&self, draw: &Draw<'_>, cx: &ToolContext<'_>) {
         if self.pick == DialogPick::MatchFontBox {
             self.scope.with_app(|app| match_font_ui::paint(app, draw, cx));
+        } else if self.pick == DialogPick::Sketch {
+            self.scope.with_app(|app| crate::sketch_ui::paint(app, draw, cx));
         }
+    }
+
+    fn access(&self, _cx: &ToolContext<'_>) -> Option<ToolAccess> {
+        if self.pick == DialogPick::Sketch { self.scope.with_app(|app| crate::sketch_ui::access(app)) } else { None }
     }
 
     fn cursor(&self, cx: &ToolContext<'_>) -> Cursor {

@@ -650,7 +650,8 @@ impl PhotocraftApp {
             crate::vector_ui::save_draft(self)?;
             // The copy keeps the Layer Mask Display Options the document shows, also inherited ones, as the command's does.
             self.own_mask_overlay();
-            let mut doc = self.session.active().ok_or("no document")?.doc.clone();
+            let mut doc = self.session.active().ok_or("no document")?.save_snapshot();
+            photocraft_engine::file_cmds::check_timeline_copy(&doc, &path, params).map_err(|e| e.to_string())?;
             if params.get("layers").and_then(Value::as_bool) == Some(false) {
                 photocraft_engine::file_cmds::flatten_copy(std::sync::Arc::make_mut(&mut doc)).map_err(|e| e.to_string())?;
             }
@@ -783,7 +784,7 @@ impl PhotocraftApp {
         ensure_memory_to_save(&st.doc, &path, settings)?;
         let (doc, written, previous) = (st.doc.id, st.revision, st.saved_revision);
         let export = self.services.export.as_ref().ok_or("no exporter configured")?;
-        let (bytes, warnings) = export(&st.doc, &path, settings)?;
+        let (bytes, warnings) = export(&st.save_snapshot(), &path, settings)?;
         let write = self.services.write.as_mut().ok_or("no writer configured")?;
         write(&path, &bytes)?;
         let revision = saved_revision_after_write(!self.services.write_unconfirmed, written, previous);
@@ -1171,7 +1172,7 @@ impl PhotocraftApp {
             .map_err(|message| EngineError::Automation { code: AutomationErrorCode::BudgetExceeded, message })?;
         let (doc, revision) = (state.doc.id, state.revision);
         let export = self.services.export.as_ref().ok_or_else(|| EngineError::Other("no exporter configured".into()))?;
-        let (bytes, warnings) = export(&state.doc, &target, &settings).map_err(EngineError::Other)?;
+        let (bytes, warnings) = export(&state.save_snapshot(), &target, &settings).map_err(EngineError::Other)?;
         let write = self.services.automation_write.as_mut().ok_or_else(|| EngineError::Automation {
             code: AutomationErrorCode::PathNotAuthorized,
             message: "automation write authority is not configured".into(),

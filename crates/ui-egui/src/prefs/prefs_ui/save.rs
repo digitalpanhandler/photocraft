@@ -258,7 +258,7 @@ fn autosave(app: &mut PhotocraftApp, now: Instant) {
         .save
         .iter()
         .filter_map(|id| app.session.documents().iter().find(|d| d.doc.id.0 == *id))
-        .map(|d| (d.doc.clone(), d.revision, d.path.clone()))
+        .map(|d| (d.save_snapshot(), d.revision, d.path.clone()))
         .collect();
     let reports_later = app.services.autosave_results.is_some();
     for (doc, revision, path) in jobs {

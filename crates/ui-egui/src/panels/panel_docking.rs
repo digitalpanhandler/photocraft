@@ -1574,7 +1574,7 @@ pub(crate) fn load_at_launch(app: &mut PhotocraftApp, saved: &Value) {
 
 /// The workspace of a saved layout, fitted to the registry. A save that predates the toolbar panel brings the toolbar's
 /// old chrome flags over once ([`migrate_toolbar`]).
-fn loaded(app: &PhotocraftApp, saved: &Value) -> Workspace {
+fn loaded(app: &mut PhotocraftApp, saved: &Value) -> Workspace {
     let default = registry::default_workspace();
     let toolbar = TOOLBAR.to_owned();
     let mut predates_toolbar = false;
@@ -1591,7 +1591,20 @@ fn loaded(app: &PhotocraftApp, saved: &Value) -> Workspace {
             migrated(saved, &default)
         }
     };
+    let sketches = "sketches".to_owned();
+    let keep_tab = if !workspace.layout().contains(&sketches) && !workspace.hidden().iter().any(|(panel, _)| *panel == sketches) {
+        let layout = workspace.layout();
+        layout.place(&"layers".to_owned()).and_then(|place| layout.group(&place)).and_then(|group| group.active_panel()).cloned()
+    } else {
+        None
+    };
     workspace.reconcile(|panel: &String| registry::registered(panel), |panel: &String| permissions(panel), &default);
+    // Restoring a missing tab activates it; adding Sketches must not replace the saved group's current tab.
+    if let Some(panel) = keep_tab.filter(|panel| workspace.layout().contains(panel))
+        && let Err(error) = workspace.apply(Action::activate(panel), false, |panel: &String| permissions(panel))
+    {
+        crate::notices::error(app, error.to_string());
+    }
     if predates_toolbar {
         let language = crate::i18n::Lang::from_pref(&app.session.prefs().interface.language);
         let rtl = crate::direction::for_language(language) == crate::direction::Dir::Rtl;

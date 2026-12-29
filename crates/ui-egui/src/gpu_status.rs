@@ -179,7 +179,7 @@ pub(crate) fn save_for_recovery(app: &mut PhotocraftApp) -> Result<(), String> {
     // The performance report's test document is no work to recover.
     #[cfg(not(target_arch = "wasm32"))]
     crate::perf_report::cancel(app);
-    let jobs: Vec<_> = app.session.documents().iter().filter(|d| d.is_dirty()).map(|d| (d.doc.clone(), d.revision, d.path.clone())).collect();
+    let jobs: Vec<_> = app.session.documents().iter().filter(|d| d.is_dirty()).map(|d| (d.save_snapshot(), d.revision, d.path.clone())).collect();
     if jobs.is_empty() {
         return Ok(());
     }

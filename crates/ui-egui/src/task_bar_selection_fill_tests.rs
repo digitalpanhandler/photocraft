@@ -1,4 +1,4 @@
-//! #29038: the selection bar's Fill selection icon opens a menu of fills. Three entries open Edit › Fill on their
+//! #29038: the selection bar's Fill selection icon opens a menu of fills. Four entries open Edit › Fill on their
 //! contents, the other five fill the selection at once.
 
 use craft::ui::patterns::form_dialogs::{DialogFields, HostedParamDialog};
@@ -64,12 +64,13 @@ fn fill_fields(h: &AppHarness) -> DialogFields {
 }
 
 #[test]
-fn the_icon_lists_eight_fills_in_order() {
+fn the_icon_lists_fills_in_order() {
     let mut h = harness();
     h.get_by_label("Fill selection").click();
     h.run_steps(4);
     assert!(!h.state().dialog_open(), "the icon opens a menu, no dialog");
-    let entries = ["Content-Aware Fill…", "Fill Color…", "Fill Pattern…", "Foreground Color", "Background Color", "Black", "White", "50% Gray"];
+    let entries =
+        ["Content-Aware Fill…", "Fill Color…", "Fill Pattern…", "Fill Gradient…", "Foreground Color", "Background Color", "Black", "White", "50% Gray"];
     let ys: Vec<f32> = entries.iter().map(|label| h.get_by_label(label).rect().min.y).collect();
     assert!(ys.windows(2).all(|w| w[0] < w[1]), "top to bottom {entries:?}: {ys:?}");
 }
@@ -103,11 +104,12 @@ fn a_fill_reaches_the_targeted_layer_mask_not_the_pixels() {
     assert!(mask.pixel(100, 100)[0] < mask.pixel(10, 10)[0], "the selected part of the mask is black");
 }
 
-/// The three dialog entries open on their contents with the plain blending, over what an earlier Fill remembered, and
+/// The dialog entries open on their contents with the plain blending, over what an earlier Fill remembered, and
 /// change nothing until OK.
 #[test]
-fn three_entries_open_fill_on_their_contents() {
-    for (entry, contents) in [("Content-Aware Fill…", "contentAware"), ("Fill Color…", "color"), ("Fill Pattern…", "pattern")] {
+fn dialog_entries_open_fill_on_their_contents() {
+    for (entry, contents) in [("Content-Aware Fill…", "contentAware"), ("Fill Color…", "color"), ("Fill Pattern…", "pattern"), ("Fill Gradient…", "gradient")]
+    {
         let mut h = harness();
         let mut saved = DialogFields::new();
         saved.set("contents", "black");

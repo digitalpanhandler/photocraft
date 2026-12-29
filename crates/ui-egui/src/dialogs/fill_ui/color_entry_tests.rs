@@ -178,3 +178,79 @@ fn fill_ok_right_after_picker_ok_fills_with_the_picked_colour() {
     let [r, g, b, _] = pixel(&h);
     assert!(close([r, g, b], rgb(GREEN)), "Fill OK fills with the picked colour: {:?}", pixel(&h));
 }
+
+#[test]
+fn inline_color_edit_fills_without_changing_the_toolbox_or_opening_a_child() {
+    let mut h = harness();
+    let fill = open_fill(&mut h);
+    set(&mut h, fill, "contents", json!("foreground"));
+    let toolbox = h.state().session.tools.foreground;
+    h.get_by_role_and_label(Role::TextInput, "Hex color").click();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.event(egui::Event::Text("33cc66".into()));
+    h.run_steps(1);
+    h.key_press(egui::Key::Tab);
+    h.run_steps(3);
+
+    assert!(crate::color_picker_ui::top(h.state()).is_none(), "editing the embedded picker needs no child dialog");
+    assert_eq!(fields(&h, fill).text("contents"), Some("color"), "a local edit chooses the explicit fill color");
+    assert_eq!(h.state().session.tools.foreground, toolbox);
+    assert_eq!(pixel(&h)[3], 0.0, "editing fields has not painted anything");
+    h.state_mut().background_jobs = false;
+    let ctx = h.ctx.clone();
+    crate::canvas::ensure_filter_preview(h.state_mut(), 0, &ctx).expect("the embedded edit previews on the canvas");
+    let preview = h.state().filter_preview.as_ref().unwrap().result.as_ref().unwrap();
+    let layer = h.state().session.active().unwrap().active_layer.unwrap();
+    let shown = preview.layer(layer).unwrap().surface().unwrap().rgba(10, 10);
+    assert!(close([shown[0], shown[1], shown[2]], rgb(GREEN)));
+    assert_eq!(pixel(&h)[3], 0.0, "the preview has not committed pixels");
+    confirm(h.state_mut(), fill).unwrap();
+    h.run_steps(3);
+    let [r, g, b, a] = pixel(&h);
+    assert!(close([r, g, b], rgb(GREEN)) && a == 1.0, "{:?}", pixel(&h));
+}
+
+#[test]
+fn child_color_picker_previews_its_live_color_and_cancel_restores_the_parent_color() {
+    let mut h = harness();
+    h.state_mut().background_jobs = false;
+    let fill = open_fill(&mut h);
+    let child = choose_color(&mut h).expect("the picker opens");
+    let original = fields(&h, fill).color("color").unwrap();
+    picker::set_color(h.state_mut(), child, GREEN);
+    h.run_steps(2);
+    let ctx = h.ctx.clone();
+    crate::canvas::ensure_filter_preview(h.state_mut(), 0, &ctx).expect("the child's current color previews");
+    let layer = h.state().session.active().unwrap().active_layer.unwrap();
+    let preview = h.state().filter_preview.as_ref().unwrap().result.as_ref().unwrap();
+    let shown = preview.layer(layer).unwrap().surface().unwrap().rgba(10, 10);
+    assert!(close([shown[0], shown[1], shown[2]], rgb(GREEN)));
+    assert_eq!(fields(&h, fill).color("color"), Some(original), "live preview must not commit the child into its parent");
+    assert_eq!(pixel(&h)[3], 0.0);
+    cancel(h.state_mut(), child).unwrap();
+    h.run_steps(2);
+    crate::canvas::ensure_filter_preview(h.state_mut(), 0, &ctx).expect("the parent color previews again");
+    let preview = h.state().filter_preview.as_ref().unwrap().result.as_ref().unwrap();
+    let shown = preview.layer(layer).unwrap().surface().unwrap().rgba(10, 10);
+    assert!(close([shown[0], shown[1], shown[2]], original));
+    cancel(h.state_mut(), fill).unwrap();
+    assert!(h.state().filter_preview.is_none());
+    assert_eq!(pixel(&h)[3], 0.0);
+}
+
+#[test]
+fn cancelling_an_inline_color_edit_does_not_paint_or_remember_it() {
+    let mut h = harness();
+    let fill = open_fill(&mut h);
+    h.get_by_role_and_label(Role::TextInput, "Hex color").click();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.event(egui::Event::Text("3366ff".into()));
+    h.run_steps(1);
+    h.key_press(egui::Key::Tab);
+    h.run_steps(3);
+    cancel(h.state_mut(), fill).unwrap();
+    h.run_steps(3);
+    assert_eq!(pixel(&h)[3], 0.0);
+    let fill = open_fill(&mut h);
+    assert!(close(fields(&h, fill).color("color").unwrap(), [1.0, 0.0, 0.0]));
+}

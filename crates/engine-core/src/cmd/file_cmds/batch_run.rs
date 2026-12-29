@@ -601,17 +601,18 @@ fn process_one(
             scratch.own_mask_overlay(index);
         }
         let d = scratch.active().ok_or(EngineError::NoDocument)?;
+        let snapshot = d.save_snapshot();
         if options.unique {
-            let (bytes, warnings) = encode(&d.doc, out, save)?;
+            let (bytes, warnings) = encode(&snapshot, out, save)?;
             let actual = save_unique_output(out, &bytes)?;
             record_export_warnings(&mut scratch, &actual.path, source, warnings);
             return Ok(Some(actual));
         }
         let warnings = if let Some(format) = options.format {
             let ext = if format == "same" { same_format(path) } else { format.trim_start_matches('.').to_ascii_lowercase() };
-            if let Some(ctx) = options.ctx { save_batch_doc(&d.doc, out, &ext, save, ctx)? } else { save_doc_as(&d.doc, out, &ext, save)? }
+            if let Some(ctx) = options.ctx { save_batch_doc(&snapshot, out, &ext, save, ctx)? } else { save_doc_as(&snapshot, out, &ext, save)? }
         } else {
-            save_doc(&d.doc, out, save)?
+            save_doc(&snapshot, out, save)?
         };
         record_export_warnings(&mut scratch, out, source, warnings);
         Ok(None)
@@ -1992,12 +1993,12 @@ impl OpenedBatch {
             let (doc, revision) = match saved {
                 Some((saved, _)) if s.active().is_some_and(|state| state.doc.id == saved.id) => {
                     let state = s.active().ok_or(EngineError::NoDocument)?;
-                    (state.doc.clone(), state.revision)
+                    (state.save_snapshot(), state.revision)
                 }
                 Some((saved, saved_revision)) => (saved, saved_revision),
                 None => {
                     let state = s.documents().iter().find(|state| state.doc.id.0 == *id).ok_or(EngineError::NoDocument)?;
-                    (state.doc.clone(), state.revision)
+                    (state.save_snapshot(), state.revision)
                 }
             };
             ensure_opened_output_does_not_replace_another_document(s, *id, out)?;

@@ -2,15 +2,22 @@
 //!
 //! Contents (Foreground, Background, Color, Content-Aware, Pattern, History, Black, 50% Gray,
 //! White) with the content's own options, then Blending: Mode, Opacity and Preserve
-//! Transparency. OK remembers the choices in the saved tier.
+//! Transparency. A local colour picker edits this fill without changing the toolbox colours.
+//! Fills preview on the canvas without editing the document. Gradient creates a separate
+//! editable fill layer. OK remembers successful pixel-fill choices.
 
+use craft::color_ui::CmykModel;
+use craft::color_ui::ui::{ColorPicker, PickedColor};
+use craft::theme::{ColorModel, FloatRgbModel, Srgba, builtin_models};
 use craft::ui::contract::Bind;
 use craft::ui::dialog::DialogId;
 use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, HostedParamDialog, Param, ParamDialog, ParamKind, ParamResult};
 use craft::ui::runtime::env::Label;
 use craft::ui::runtime::memory::{MemoryStage, SaveKey, saved_value, set_saved_value};
 use craft::ui::runtime::requests::ColorRequest;
+use craft::ui::value_drag::SliderScale;
 use photocraft_color::BlendMode;
+use photocraft_engine::color_cmds::ColorExt;
 use photocraft_engine::fill_cmds::REMEMBERED_COLOR;
 use serde_json::{Value, json};
 
@@ -24,6 +31,8 @@ use crate::dialogs::params::{captured, open_param};
 pub const COMMAND: &str = "edit.fill";
 const REMEMBER: &str = "photocraft.dialog.edit.fill";
 const REMEMBER_INKS: &str = "photocraft.dialog.edit.fill.inks";
+const CONTEXT: &str = "__fillContext";
+const GRADIENT: &str = "layer.newFillLayer.gradient";
 
 /// The Contents menu: (param, label), in Photoshop's order. Color… opens the Color Picker on every choice (#17470).
 pub const CONTENTS: [(&str, &str); 9] = [
@@ -129,9 +138,17 @@ fn has_transparency(app: &PhotocraftApp, target: &Value) -> bool {
 
 /// The Contents entries Fill greys now: the dialog's list and the selection bar's fill menu (#29038).
 pub(crate) fn greyed_contents(app: &PhotocraftApp) -> Vec<&'static str> {
-    greyed_on(app, quick_mask(app), surroundings_available(app, &fill_target(app)))
+    let target = fill_target(app);
+    let mut greyed = greyed_on(app, quick_mask(app), surroundings_available(app, &target));
+    if !gradient_available(app, &target) {
+        greyed.push("gradient");
+    }
+    greyed
 }
 
+fn gradient_available(app: &PhotocraftApp, target: &Value) -> bool {
+    target.as_str() == Some("pixels") && photocraft_engine::commands::find(GRADIENT).is_some_and(|command| (command.enabled)(&app.session).is_ok())
+}
 /// Content-Aware is listed greyed where it can't fill, as in the reference without a selection (#17462).
 /// History is greyed whenever `edit.fill` would refuse its source, by the engine's own check (#17464). On the Quick
 /// Mask channel the fill from surroundings and History are greyed too (#17488). Indexed Color and Bitmap documents
@@ -158,13 +175,21 @@ fn forced_preserve(app: &PhotocraftApp, target: &Value) -> Option<bool> {
 
 /// The dialog's rows, with the Preserve Transparency the target forces; `surroundings` is [`surroundings_available`].
 fn rows(app: &PhotocraftApp, first_pattern: Option<String>, preserve: Option<bool>, surroundings: bool) -> Vec<Param> {
-    let quick_mask = quick_mask(app);
-    let contents = CONTENTS.iter().map(|(k, l)| (k.to_string(), Label::from(tl!(l)))).collect();
+    rows_on(app, first_pattern, preserve, surroundings, &fill_target(app))
+}
+
+fn rows_on(app: &PhotocraftApp, first_pattern: Option<String>, preserve: Option<bool>, surroundings: bool, target: &Value) -> Vec<Param> {
+    let quick_mask = target.as_str() == Some("quickMask");
+    let mut contents: Vec<_> = CONTENTS.iter().map(|(k, l)| (k.to_string(), Label::from(tl!(l)))).collect();
+    contents.push(("gradient".into(), Label::from(tl!("Gradient (new layer)"))));
     // Three groups, as in the reference: the colours, then Content-Aware, Pattern and History, then Black, 50% Gray and
     // White, each below a separator (#14643). The indexes are positions in `CONTENTS`.
     let mut contents =
         Param::new("contents", tl!("Contents:"), ParamKind::choice(contents, Some(opening_contents(surroundings).into()))).separated_at(3).separated_at(6);
-    let greyed = greyed_on(app, quick_mask, surroundings);
+    let mut greyed = greyed_on(app, quick_mask, surroundings);
+    if !gradient_available(app, target) {
+        greyed.push("gradient");
+    }
     if !greyed.is_empty() {
         contents = contents.disabled_options(greyed);
     }
@@ -173,6 +198,7 @@ fn rows(app: &PhotocraftApp, first_pattern: Option<String>, preserve: Option<boo
     contents = contents.option_picks_color("color", "color", tl!("Fill Color"));
     let mut rows = vec![
         contents,
+        color_row(app).visible_when_in("contents", ["foreground", "background", "color", "black", "gray", "white"]),
         Param::new("pattern", tl!("Custom Pattern:"), ParamKind::pattern(first_pattern)).visible_when("contents", "pattern"),
         // Script lays the pattern out tile by tile in the chosen script's own dialog, opened by OK (#17428).
         Param::new("script", tl!("Script"), ParamKind::bool(false)).visible_when("contents", "pattern"),
@@ -182,16 +208,48 @@ fn rows(app: &PhotocraftApp, first_pattern: Option<String>, preserve: Option<boo
             .hide_caption()
             .beside_previous(),
         Param::new("colorAdaptation", tl!("Color Adaptation"), ParamKind::bool(true)).visible_when("contents", "contentAware"),
+        Param::content_line("__scriptPreviewNote", tl!("Scripted patterns preview in the next dialog.")).visible_when("contents", "pattern"),
     ];
+    let [r, g, b, _] = app.session.tools.foreground;
+    let [br, bg, bb, _] = app.session.tools.background;
+    rows.extend(
+        [
+            Param::content_line(
+                "__gradientNote",
+                tl!("Creates an editable gradient layer above the active layer. A selection becomes its mask; the original pixels stay unchanged."),
+            ),
+            Param::new("from", tl!("Start color:"), ParamKind::color(Some([r, g, b]))),
+            Param::new("to", tl!("End color:"), ParamKind::color(Some([br, bg, bb]))),
+            Param::new(
+                "style",
+                tl!("Style:"),
+                ParamKind::choice(
+                    [("linear", "Linear"), ("radial", "Radial"), ("angle", "Angle"), ("reflected", "Reflected"), ("diamond", "Diamond")]
+                        .into_iter()
+                        .map(|(key, label)| (key.into(), Label::from(tl!(label))))
+                        .collect(),
+                    Some("linear".into()),
+                ),
+            ),
+            Param::new("angle", tl!("Angle:"), ParamKind::angle(90.0)),
+            Param::new("scale", tl!("Scale (%):"), ParamKind::range(1.0, 1000.0, 100.0, SliderScale::Linear)),
+            Param::new("reverse", tl!("Reverse"), ParamKind::bool(false)),
+            Param::new("dither", tl!("Dither"), ParamKind::bool(true)),
+        ]
+        .into_iter()
+        .map(|row| row.visible_when("contents", "gradient")),
+    );
     // A lock forces Preserve Transparency on. An editable checkbox keeps its value
     // when the user switches back from Behind or Clear (#16707).
-    let transparency = preserve.is_none() && has_transparency(app, &fill_target(app));
+    let transparency = preserve.is_none() && has_transparency(app, target);
     rows.extend(blending_rows(app, preserve, true).into_iter().map(|row| match row.key.as_str() {
-        "mode" => with_painting_modes(row, transparency),
-        "preserveTransparency" => row.enabled_when_in("mode", BlendMode::LAYER_MODES.map(|m| m.key())),
-        _ => row,
+        "mode" => with_painting_modes(row, transparency).visible_when_in("contents", CONTENTS.map(|(key, _)| key)),
+        "preserveTransparency" => {
+            row.enabled_when_in("mode", BlendMode::LAYER_MODES.map(|m| m.key())).visible_when_in("contents", CONTENTS.map(|(key, _)| key))
+        }
+        _ => row.visible_when_in("contents", CONTENTS.map(|(key, _)| key)),
     }));
-    if single_channel(&fill_target(app)) {
+    if single_channel(target) {
         // The modes the document greys stay greyed; the channel adds its own (#17488, #27910).
         for row in rows.iter_mut().filter(|row| row.key == "mode") {
             let greyed: Vec<String> =
@@ -201,6 +259,56 @@ fn rows(app: &PhotocraftApp, first_pattern: Option<String>, preserve: Option<boo
     }
     // Enter on a closed list is the dialog's OK, as in the reference application; Space and Alt+Down open the list.
     rows.into_iter().map(|row| if matches!(row.key.as_str(), "contents" | "scriptName" | "mode") { row.choice_submits_on_enter(true) } else { row }).collect()
+}
+
+fn color_row(app: &PhotocraftApp) -> Param {
+    let exact = app.session.active().is_some_and(|st| st.doc.depth == photocraft_doc::SampleType::F32);
+    let converter = crate::color_picker_ui::document_converter(app).unwrap_or_else(|| app.session.color().working_cmyk_converter());
+    Param::custom("color", tl!("Fill Color"), move |ui, fields, cx| {
+        let color = Srgba::from_rgb_array(fields.color("color").unwrap_or([0.0; 3]));
+        let inks = crate::color_picker_ui::request_inks(fields, "color", color);
+        let picked = inks.map_or_else(|| PickedColor::rgb(color), |inks| PickedColor::in_model(color, crate::color_picker_ui::inks_model(inks)));
+        let cmyk = CmykModel::new(converter.clone());
+        let rgb = FloatRgbModel::raw();
+        let mut models: Vec<&dyn ColorModel> = builtin_models().into_iter().filter(|model| model.default_on().compact).collect();
+        if exact {
+            for model in &mut models {
+                if model.id() == "rgb" {
+                    *model = &rgb;
+                }
+            }
+        }
+        models.push(&cmyk);
+        let out = ColorPicker::new(tl!("Fill Color"), Bind::given(picked)).models(models).hex_unfocused(true).show(ui);
+        cx.gesture(&out.events);
+        for event in &out.events {
+            if let Some(picked) = event.landed() {
+                fields.set("color", FieldValue::Color(picked.color.to_rgb_array()));
+                fields
+                    .set(crate::color_picker_ui::ink_field("color"), crate::color_picker_ui::ink_value(picked.color, crate::color_picker_ui::inks_of(picked)));
+                fields.set("contents", "color");
+            }
+        }
+        out.response
+    })
+    .full_width()
+    .companions(["colorCmyk"])
+    .on_set(|fields, key, value| {
+        if key == "colorCmyk" {
+            let inks: [f32; 4] = serde_json::from_value(value).map_err(|error| error.to_string())?;
+            if !inks.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)) {
+                return Err(tl!("CMYK values must be between 0 and 1.").into());
+            }
+            let rgb = fields.color("color").ok_or_else(|| tl!("Choose a fill color first.").to_string())?;
+            fields.set(key, crate::color_picker_ui::ink_value(Srgba::from_rgb_array(rgb), Some(inks)));
+        } else {
+            let color = value.as_str().and_then(crate::color_picker_ui::parse_hex).or_else(|| serde_json::from_value::<[f32; 3]>(value).ok());
+            let color = color.filter(|color| color.iter().all(|v| v.is_finite())).ok_or_else(|| tl!("A fill color must be RGB or a hex color.").to_string())?;
+            fields.set(key, FieldValue::Color(color));
+            fields.set("colorCmyk", crate::color_picker_ui::ink_value(Srgba::from_rgb_array(color), None));
+        }
+        Ok(())
+    })
 }
 
 /// Photoshop's Fill defaults, which Alt+Reset restores instead of the last-used values; a forced Preserve Transparency
@@ -222,7 +330,39 @@ fn defaults(foreground: [f32; 3], first_pattern: Option<String>, inks: Option<[f
 
 /// Open Fill with the current editing target captured, so live UI changes cannot redirect confirmation.
 pub fn open(app: &mut PhotocraftApp) -> DialogId {
+    open_with(app, None)
+}
+
+/// Opens the full Fill form on a recorded step, never on the last-used dialog settings.
+pub(crate) fn open_recorded(app: &mut PhotocraftApp, values: &Value) -> Result<DialogId, String> {
+    if !values.is_object() && !values.is_null() {
+        return Err(tl!("Fill parameters must be an object.").into());
+    }
+    if values.get("script").is_some_and(|value| !value.is_null() && value != &json!(false)) {
+        return Err(tl!("Scripted pattern fills cannot yet be edited in this dialog.").into());
+    }
+    app.session.precheck(COMMAND, values).map_err(|error| error.to_string())?;
+    let mut values = values.clone();
+    if let Some(color) = values.get("color").filter(|color| !color.is_null()) {
+        let rgba = color
+            .as_str()
+            .and_then(crate::color_picker_ui::parse_hex)
+            .or_else(|| serde_json::from_value::<[f32; 3]>(color.clone()).ok())
+            .map(|[r, g, b]| [r, g, b, 1.0])
+            .or_else(|| serde_json::from_value::<[f32; 4]>(color.clone()).ok())
+            .filter(|color| color.iter().all(|v| v.is_finite()))
+            .ok_or_else(|| tl!("This recorded fill color cannot be represented in the Fill dialog.").to_string())?;
+        if rgba[3] != 1.0 {
+            return Err(tl!("Recorded fills with color alpha cannot yet be edited in this dialog.").into());
+        }
+        values["color"] = json!([rgba[0], rgba[1], rgba[2]]);
+    }
+    Ok(open_with(app, Some(&values)))
+}
+
+fn open_with(app: &mut PhotocraftApp, recorded: Option<&Value>) -> DialogId {
     let target = fill_target(app);
+    let target = recorded.and_then(|values| values.get("target")).cloned().unwrap_or(target);
     // Alpha and Quick Mask belong to the document, independently of its active layer.
     let layer_bound = target.as_str() != Some("quickMask") && target.get("channel").is_none();
     let preserve = forced_preserve(app, &target);
@@ -238,9 +378,19 @@ pub fn open(app: &mut PhotocraftApp) -> DialogId {
     let [r, g, b, _] = app.session.tools.foreground;
     let first = app.session.patterns.items.first().map(|p| p.id.clone());
     let patterns = crate::panels::preset_browser::pattern_swatches(app);
-    let rows = rows(app, first.clone(), preserve, surroundings);
+    let mut rows =
+        if recorded.is_some() { rows_on(app, first.clone(), preserve, surroundings, &target) } else { rows(app, first.clone(), preserve, surroundings) };
+    if recorded.is_some() {
+        for row in &mut rows {
+            match row.key.as_str() {
+                "contents" => *row = row.clone().disabled_options(["gradient"]),
+                "script" | "scriptName" => *row = row.clone().visible_when("__scriptEditor", true),
+                _ => {}
+            }
+        }
+    }
     let inks = crate::color_picker_ui::ink_value(craft::theme::Srgba::rgb(r, g, b), app.session.tools.picked_role_cmyk(0));
-    let mut reset = defaults([r, g, b], first, app.session.tools.picked_role_cmyk(0), preserve);
+    let mut reset = defaults([r, g, b], first.clone(), app.session.tools.picked_role_cmyk(0), preserve);
     reset.set("contents", opening_contents(surroundings));
     let delete_key = app.ctx().data(|d| d.get_temp::<bool>(delete_key_id())).unwrap_or(false);
     let mut fields = opening_fields(app.ctx(), COMMAND);
@@ -249,24 +399,58 @@ pub fn open(app: &mut PhotocraftApp) -> DialogId {
     let remembered: Option<DialogFields> = MemoryStage::peek_saved(app.ctx(), &SaveKey::named(REMEMBER_INKS));
     let remembered_inks = remembered.as_ref().and_then(|saved| saved.get(&crate::color_picker_ui::ink_field("color"))).cloned();
     fields.set(crate::color_picker_ui::ink_field("color"), remembered_inks.unwrap_or(inks));
-    remembered_color(app, &mut fields);
+    if recorded.is_none() {
+        remembered_color(app, &mut fields);
+    }
+    if let Some(values) = recorded {
+        fields = defaults([r, g, b], first, None, preserve);
+        fields.set("contents", values.get("contents").and_then(Value::as_str).unwrap_or("color"));
+        for key in ["contents", "pattern", "colorAdaptation", "mode", "opacity", "preserveTransparency"] {
+            if let Some(value) = values.get(key).filter(|value| !value.is_null()) {
+                let field = match value {
+                    Value::String(value) => FieldValue::Text(value.clone()),
+                    Value::Bool(value) => FieldValue::Bool(*value),
+                    _ => value.as_f64().map(FieldValue::Number).unwrap_or_else(|| FieldValue::Json(value.clone())),
+                };
+                fields.set(key, field);
+            }
+        }
+        let rgb = values
+            .get("color")
+            .and_then(|value| value.as_str().and_then(crate::color_picker_ui::parse_hex).or_else(|| serde_json::from_value::<[f32; 3]>(value.clone()).ok()));
+        if let Some(rgb) = rgb {
+            fields.set("color", FieldValue::Color(rgb));
+        }
+        let inks = values.get("colorCmyk").and_then(|value| serde_json::from_value::<[f32; 4]>(value.clone()).ok());
+        let color = Srgba::from_rgb_array(rgb.unwrap_or([r, g, b]));
+        fields.set("colorCmyk", crate::color_picker_ui::ink_value(color, inks));
+        held["recorded"] = values.clone();
+    }
+    fields.set(CONTEXT, FieldValue::Json(held.clone()));
+    reset.set(CONTEXT, FieldValue::Json(held.clone()));
     let title = Label::from(tl!("Fill"));
-    if delete_key {
-        fields.set("contents", "contentAware");
-        fields.set("colorAdaptation", true);
-        fields.set("mode", BlendMode::Normal.key().to_string());
-        fields.set("opacity", 100.0);
-        fields.set("preserveTransparency", preserve.unwrap_or(false));
+    if delete_key || recorded.is_some() {
+        if delete_key && recorded.is_none() {
+            fields.set("contents", "contentAware");
+            fields.set("colorAdaptation", true);
+            fields.set("mode", BlendMode::Normal.key().to_string());
+            fields.set("opacity", 100.0);
+            fields.set("preserveTransparency", preserve.unwrap_or(false));
+        }
         return crate::dialogs::params::open_param_unsaved(app, COMMAND, fields, held, move |fields| {
+            let preview = previews(fields);
             ParamDialog::new(COMMAND, title.clone(), rows.clone())
                 .values(Bind::bound(fields))
+                .previews(preview)
                 .reset_to(reset.clone())
                 .patterns(crate::panels::preset_browser::pattern_source(patterns.clone()))
         });
     }
     open_param(app, COMMAND, fields, held, move |fields| {
+        let preview = previews(fields);
         ParamDialog::new(COMMAND, title.clone(), rows.clone())
             .values(Bind::bound(fields))
+            .previews(preview)
             .remember(SaveKey::named(REMEMBER))
             .reset_to(reset.clone())
             .patterns(crate::panels::preset_browser::pattern_source(patterns.clone()))
@@ -364,6 +548,94 @@ pub fn params(f: &DialogFields, held: &Value) -> Value {
     Value::Object(p)
 }
 
+/// Recorded editors use the same content-specific conversion and captured target as ordinary Fill.
+pub(crate) fn recorded_params(fields: &DialogFields) -> Value {
+    let held = match fields.get(CONTEXT) {
+        Some(FieldValue::Json(held)) => held.clone(),
+        _ => Value::Null,
+    };
+    let mut result = held.get("recorded").and_then(Value::as_object).cloned().unwrap_or_default();
+    for key in ["contents", "color", "colorCmyk", "pattern", "script", "colorAdaptation", "mode", "opacity", "preserveTransparency", "target"] {
+        result.remove(key);
+    }
+    if let Value::Object(params) = params(fields, &held) {
+        result.extend(params);
+    }
+    Value::Object(result)
+}
+
+fn previews(fields: &DialogFields) -> bool {
+    !(fields.text("contents") == Some("pattern") && fields.bool("script") == Some(true))
+}
+
+/// Preview the same command and captured target as OK.
+pub(crate) fn preview_params(app: &PhotocraftApp, dialog: DialogId, fields: &DialogFields) -> Option<(String, Value)> {
+    if !previews(fields) {
+        return None;
+    }
+    let held = captured(app, COMMAND);
+    let st = app.session.active()?;
+    if held.get("document").and_then(Value::as_u64) != Some(st.doc.id.0) || held.get("layer").is_some_and(|layer| layer != &json!(st.active_layer)) {
+        return None;
+    }
+    if fields.text("contents") == Some("gradient") {
+        let mut params = gradient_params(fields).ok()?;
+        if let Some(picker) = crate::color_picker_ui::top(app)
+            && let Some(crate::color_picker_ui::PickTarget::Request { parent, key, domain }) = crate::color_picker_ui::target(app, picker)
+            && *parent == dialog
+            && matches!(key.as_str(), "from" | "to")
+            && let Some(picked) = app.framework.dialogs.get_by_id::<craft::color_ui::ui::ColorPickerDialog>(picker).and_then(|picker| picker.current())
+        {
+            params[key] = domain.color_value(picked.color);
+        }
+        return Some((GRADIENT.to_owned(), params));
+    }
+    let mut params = recorded_params(fields);
+    if fields.text("contents") == Some("color")
+        && let Some(picker) = crate::color_picker_ui::top(app)
+        && let Some(crate::color_picker_ui::PickTarget::Request { parent, key, domain }) = crate::color_picker_ui::target(app, picker)
+        && *parent == dialog
+        && key == "color"
+        && let Some(picked) = app.framework.dialogs.get_by_id::<craft::color_ui::ui::ColorPickerDialog>(picker).and_then(|picker| picker.current())
+    {
+        params["color"] = domain.color_value(picked.color);
+        params.as_object_mut()?.remove("colorCmyk");
+        if let Some(inks) = crate::color_picker_ui::inks_of(&picked) {
+            params["colorCmyk"] = json!(inks);
+        }
+    }
+    let role = match fields.text("contents") {
+        Some("foreground") => Some(0),
+        Some("background") => Some(1),
+        _ => None,
+    };
+    if let Some(role) = role {
+        let color = if role == 0 { app.session.tools.foreground } else { app.session.tools.background };
+        params["contents"] = json!("color");
+        params["color"] = json!(color);
+        if color[3] >= 1.0
+            && let Some(inks) = app.session.tools.picked_role_cmyk(role)
+        {
+            params["colorCmyk"] = json!(inks);
+        }
+    }
+    Some((COMMAND.to_owned(), params))
+}
+
+fn gradient_params(fields: &DialogFields) -> Result<Value, String> {
+    let from = fields.color("from").ok_or_else(|| tl!("Choose the gradient start color.").to_string())?;
+    let to = fields.color("to").ok_or_else(|| tl!("Choose the gradient end color.").to_string())?;
+    Ok(json!({
+        "from": from, "to": to,
+        "style": fields.text("style").unwrap_or("linear"),
+        "angle": fields.number("angle").unwrap_or(90.0),
+        "scale": fields.number("scale").unwrap_or(100.0) / 100.0,
+        "reverse": fields.bool("reverse").unwrap_or(false),
+        "dither": fields.bool("dither").unwrap_or(true),
+        "align": true,
+    }))
+}
+
 /// Whether the dialog `key` is the Fill dialog.
 pub(crate) fn owns(key: &str) -> bool {
     key == COMMAND
@@ -371,16 +643,39 @@ pub(crate) fn owns(key: &str) -> bool {
 
 /// OK is held until the document and layer are the ones the dialog opened on.
 pub(crate) fn check(app: &mut PhotocraftApp, result: &ParamResult) -> Result<(), Label> {
+    if crate::panels::action_timeline::owns_dialog(app, result.id) {
+        crate::panels::action_timeline::check(app, result.id, COMMAND, &recorded_params(&result.fields)).map_err(Label::from)?;
+    }
     let captured = &captured(app, &result.key);
     let st = app.session.active().ok_or_else(|| Label::from(tl!("The document is closed")))?;
     if captured.get("document").and_then(Value::as_u64) != Some(st.doc.id.0) || captured.get("layer").is_some_and(|layer| layer != &json!(st.active_layer)) {
         return Err(Label::from(tl!("The document or active layer changed. Open Fill again.")));
+    }
+    if result.fields.text("contents") == Some("gradient") {
+        if captured.get("recorded").is_some() || captured.get("target").and_then(Value::as_str) != Some("pixels") {
+            return Err(Label::from(tl!("Create a gradient layer from a pixel-layer Fill dialog, not by changing a recorded pixel fill.")));
+        }
+        let params = gradient_params(&result.fields).map_err(Label::from)?;
+        app.session.precheck(GRADIENT, &params).map_err(|error| Label::from(error.to_string()))?;
     }
     Ok(())
 }
 
 /// Fill with the confirmed choices; they are remembered only when the fill succeeded.
 pub(crate) fn run(app: &mut PhotocraftApp, ctx: &egui::Context, result: ParamResult) {
+    app.filter_preview = None;
+    if crate::panels::action_timeline::owns_dialog(app, result.id) || crate::actions::is_editor(app, result.id) {
+        if let Err(error) = crate::filter_dialog::run_command(app, ctx, COMMAND, result) {
+            report_error(app, error);
+        }
+        return;
+    }
+    if result.fields.text("contents") == Some("gradient") {
+        if let Err(error) = gradient_params(&result.fields).and_then(|params| app.run(GRADIENT, params)) {
+            report_error(app, error);
+        }
+        return;
+    }
     let captured = captured(app, &result.key);
     // The Mode entries the dialog greyed on a mask or a channel: the channel's and the document's.
     let greyed: Vec<String> = if captured.get("target").is_some_and(single_channel) {

@@ -41,6 +41,7 @@ pub struct DocState {
     pub history: History,
     /// Replayable commands made in this editing session, including exact checkpoints for rollback.
     pub action_timeline: crate::action_timeline::ActionTimeline,
+    pub(crate) timeline_history: crate::action_timeline::TimelineHistory,
     /// Anchor of range selection (the last plainly or command-clicked layer).
     pub layer_anchor: Option<LayerId>,
     pub path: Option<String>,
@@ -244,25 +245,46 @@ impl DocState {
     /// Trim the history to its budget, counting the tiles only History panel snapshots hold
     /// against it too (#4530). Returns how many states were dropped.
     pub fn trim_history(&mut self) -> usize {
-        let snaps: Vec<&Document> =
-            self.snapshots.iter().map(|s| &*s.doc).chain(self.type_steps.documents().map(|d| &**d)).chain(self.action_timeline.documents()).collect();
-        self.history.trim_with(&self.inputs.doc, &snaps)
+        self.timeline_history.retain(&self.history);
+        let snaps: Vec<&Document> = self
+            .snapshots
+            .iter()
+            .map(|s| &*s.doc)
+            .chain(self.type_steps.documents().map(|d| &**d))
+            .chain(self.action_timeline.documents())
+            .chain(self.timeline_history.documents())
+            .collect();
+        let removed = self.history.trim_with(&self.inputs.doc, &snaps);
+        self.timeline_history.retain(&self.history);
+        removed
     }
 
     /// Pixel bytes of the document, the tiles only its history holds and the tiles only its
     /// History panel snapshots and open type edit's steps hold; embedded smart object contents
     /// count too.
     pub fn memory_bytes(&self) -> usize {
-        let snaps: Vec<&Document> =
-            self.snapshots.iter().map(|s| &*s.doc).chain(self.type_steps.documents().map(|d| &**d)).chain(self.action_timeline.documents()).collect();
+        let snaps: Vec<&Document> = self
+            .snapshots
+            .iter()
+            .map(|s| &*s.doc)
+            .chain(self.type_steps.documents().map(|d| &**d))
+            .chain(self.action_timeline.documents())
+            .chain(self.timeline_history.documents())
+            .collect();
         self.history.pixel_bytes(&self.inputs.doc).saturating_add(self.history.extra_bytes(&self.inputs.doc, &snaps))
     }
 
-    pub fn new(doc: Document, path: Option<String>) -> Self {
-        let active_layer = doc.top_layer();
+    pub fn new(mut doc: Document, path: Option<String>) -> Self {
+        let saved_timeline = doc.action_timeline.take();
+        let active_layer = saved_timeline.as_ref().map_or_else(|| doc.top_layer(), |timeline| timeline.layers.active);
+        let selected_layers = saved_timeline.as_ref().map_or_else(|| active_layer.into_iter().collect(), |timeline| timeline.layers.selected.clone());
+        let action_timeline =
+            saved_timeline.as_ref().map_or_else(Default::default, |timeline| crate::action_timeline::ActionTimeline::from_saved(timeline, doc.id));
         let mut history = History::default();
-        let target = LayerTarget { active: active_layer, selected: active_layer.into_iter().collect() };
+        let target = LayerTarget { active: active_layer, selected: selected_layers.clone() };
         history.set_current_layers(target.clone());
+        let mut timeline_history = crate::action_timeline::TimelineHistory::default();
+        timeline_history.remember(history.current_id(), action_timeline.clone());
         // Spot channels open visible, printing over the composite; alpha channels open hidden. The
         // only ink of a Multichannel document is its picture, so it opens visible too.
         let lone_ink = channel_cmds::is_lone_ink(&doc);
@@ -280,10 +302,11 @@ impl DocState {
         // A document whose active symmetry path came with it mirrors across it from the start (#17376).
         let symmetry = symmetry_cmds::active_in(&doc);
         Self {
-            inputs: DocStateInputs { doc, active_layer, selected_layers: active_layer.into_iter().collect() },
+            inputs: DocStateInputs { doc, active_layer, selected_layers },
             selected_cache: SelectedOrder::default(),
             history,
-            action_timeline: Default::default(),
+            action_timeline,
+            timeline_history,
             layer_anchor: active_layer,
             path,
             source_filename: None,

@@ -673,6 +673,20 @@ pub fn flatten_copy(doc: &mut Document) -> Result<()> {
     Ok(())
 }
 
+/// Native timeline checkpoints must describe the image written with them.
+pub fn check_timeline_copy(doc: &Document, path: &str, params: &Value) -> Result<()> {
+    if doc.action_timeline.is_some()
+        && super::paths::extension(path).as_deref() == Some("pcraft")
+        && ["layers", "alphaChannels"].iter().any(|key| params.get(key).and_then(Value::as_bool) == Some(false))
+    {
+        return Err(EngineError::BadParams {
+            cmd: "file.saveACopy".into(),
+            msg: "A native copy with an action timeline must keep its layers and alpha channels. Keep them enabled, or export a non-native copy.".into(),
+        });
+    }
+    Ok(())
+}
+
 pub(super) fn save_a_copy(s: &mut Session, p: &Value) -> Result<Value> {
     let d = s.active().ok_or(EngineError::NoDocument)?;
     let path = match p.get("path").and_then(Value::as_str).filter(|v| !v.is_empty()) {
@@ -693,7 +707,8 @@ pub(super) fn save_a_copy(s: &mut Session, p: &Value) -> Result<Value> {
         s.own_mask_overlay(index);
     }
     let d = s.active().ok_or(EngineError::NoDocument)?;
-    let mut doc = (*d.doc).clone();
+    let mut doc = (*d.save_snapshot()).clone();
+    check_timeline_copy(&doc, &path, p)?;
     if p.get("layers").and_then(Value::as_bool) == Some(false) {
         // "Layers" unchecked in Save a Copy: write the flattened image.
         flatten_copy(&mut doc)?;

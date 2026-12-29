@@ -2064,6 +2064,7 @@ fn ok_at_clouds_seed_0_drops_the_earlier_seed_preview() {
         k: 1,
         tool_colors: (app.session.tools.foreground, app.session.tools.background),
         scratch: crate::scratch_reads::generation(),
+        fill_resources: 0,
     };
     let cases = [
         ("filter.render.clouds", json!({"seed": 0}), false),

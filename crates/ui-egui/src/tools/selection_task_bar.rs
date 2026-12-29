@@ -42,10 +42,11 @@ const MODIFY: [(&str, &str); 7] = [
 ];
 
 /// Fill selection's entries, top to bottom, with the `edit.fill` contents each fills with (#29038).
-const FILLS: [(&str, &str); 8] = [
+const FILLS: [(&str, &str); 9] = [
     ("Content-Aware Fill…", "contentAware"),
     ("Fill Color…", "color"),
     ("Fill Pattern…", "pattern"),
+    ("Fill Gradient…", "gradient"),
     ("Foreground Color", "foreground"),
     ("Background Color", "background"),
     ("Black", "black"),
@@ -55,7 +56,7 @@ const FILLS: [(&str, &str); 8] = [
 
 /// Runs Fill selection's entry for `contents`: the first three open Edit › Fill on it, the others fill at once.
 fn fill_with(app: &mut PhotocraftApp, ctx: &egui::Context, contents: &'static str) {
-    if matches!(contents, "contentAware" | "color" | "pattern") {
+    if matches!(contents, "contentAware" | "color" | "pattern" | "gradient") {
         crate::fill_ui::open_on(app, contents);
         return;
     }
