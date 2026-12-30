@@ -718,4 +718,16 @@ mod tests {
         s.execute("select.subject", json!({})).unwrap();
         assert!(sel_iou(&s, 200, 160, &inside) > 0.9);
     }
+
+    /// A library process never uses an installed model: asking for it is an error that leaves the
+    /// selection alone, and the result names the method that ran.
+    #[test]
+    fn select_subject_reports_its_method_and_refuses_a_missing_model() {
+        let (mut s, _) = disc(8);
+        for params in [json!({"method": "model"}), json!({"method": "nonsense"})] {
+            assert!(s.execute("select.subject", params.clone()).is_err(), "{params}");
+            assert!(s.active().unwrap().doc.selection.is_none());
+        }
+        assert_eq!(s.execute("select.subject", json!({})).unwrap()["method"], "builtin");
+    }
 }

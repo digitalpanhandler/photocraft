@@ -1,0 +1,18 @@
+[package]
+name = "photocraft-ml"
+description = "Optional local models run on the user's computer (Select Subject)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+photocraft-algo = { workspace = true }
+photocraft-geom = { workspace = true }
+
+# ONNX Runtime is loaded from the models folder at run time: nothing is linked or downloaded at build time.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-20"] }

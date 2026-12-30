@@ -33,6 +33,7 @@ chrono = { workspace = true, features = ["clock"] }
 web-time = { workspace = true }
 photocraft-paint = { workspace = true }
 photocraft-algo = { workspace = true }
+photocraft-ml = { workspace = true }
 photocraft-text = { workspace = true }
 # Type › Resolve Missing Fonts… installs missing families through the suite's font store (#7532):
 # its index, the user's download setting and verified installs. Already a dependency of photocraft-text.

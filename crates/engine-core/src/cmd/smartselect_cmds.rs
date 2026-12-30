@@ -1208,6 +1208,8 @@ pub struct SubjectCache {
     doc_id: Option<photocraft_doc::DocId>,
     /// The sampled layer; `None` = the composite.
     target: Option<LayerId>,
+    /// Whether the local model made it, rather than the built-in method.
+    model: bool,
     region: Option<std::sync::Arc<Region>>,
 }
 
@@ -1226,17 +1228,35 @@ fn select_subject(s: &mut Session, p: &Value) -> Result<Value> {
     let d = s.active().ok_or(EngineError::NoDocument)?;
     // What `with_doc_sampler` samples: the active layer's pixels, else the composite.
     let target = d.active_layer.filter(|id| !all_layers && d.doc.layer(*id).and_then(Layer::surface).is_some());
+    let model = match p.get("method").and_then(Value::as_str).unwrap_or("auto") {
+        "auto" => crate::ml::subject_model(),
+        "model" => Some(
+            crate::ml::subject_model()
+                .ok_or_else(|| bad("select.subject", "\"method\": \"model\" needs the subject model, which is not installed (docs/subject-model.md)"))?,
+        ),
+        "builtin" => None,
+        _ => return Err(bad("select.subject", "\"method\" is \"auto\", \"model\" or \"builtin\"")),
+    };
+    let used = if model.is_some() { "model" } else { "builtin" };
     let c = s.slot_or_default::<SubjectCache>();
-    let hit = c.target == target && c.doc.upgrade().is_some_and(|old| crate::layer_multi_cmds::same_pixels(&old, &d.doc));
+    let hit = c.target == target && c.model == model.is_some() && c.doc.upgrade().is_some_and(|old| crate::layer_multi_cmds::same_pixels(&old, &d.doc));
     let region = if hit {
         c.region.clone()
     } else {
         let doc = std::sync::Arc::clone(&d.doc);
-        let region = with_doc_sampler(&doc, d.active_layer, all_layers, |smp, doc| subject::select_subject(smp, doc.bounds())).map(std::sync::Arc::new);
-        *s.slot_or_default_mut::<SubjectCache>() = SubjectCache { doc: std::sync::Arc::downgrade(&doc), doc_id: Some(doc.id), target, region: region.clone() };
+        let region = with_doc_sampler(&doc, d.active_layer, all_layers, |smp, doc| match &model {
+            Some(model) => model.select(smp, doc.bounds()).map_err(EngineError::Other),
+            None => Ok(subject::select_subject(smp, doc.bounds())),
+        })?
+        .map(std::sync::Arc::new);
+        *s.slot_or_default_mut::<SubjectCache>() =
+            SubjectCache { doc: std::sync::Arc::downgrade(&doc), doc_id: Some(doc.id), target, model: model.is_some(), region: region.clone() };
         region
     };
-    let out = apply(s, "Select Subject", region.as_deref(), mode(p, "replace"))?;
+    let mut out = apply(s, "Select Subject", region.as_deref(), mode(p, "replace"))?;
+    if let Some(out) = out.as_object_mut() {
+        out.insert("method".into(), used.into());
+    }
     // Follow the document past the selection edit just made (same pixels), so a short history
     // dropping the older state doesn't turn the next repeat into a miss.
     let cache = s.slot_or_default::<SubjectCache>();
@@ -1469,7 +1489,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "select.subject",
             "Subject",
             ["Select"],
-            r##"{"sampleAllLayers":bool=false,"mode":"replace|add|subtract|intersect"="replace"} (samples the selected layer; the composite when no pixel layer is selected)"##,
+            r##"{"sampleAllLayers":bool=false,"mode":"replace|add|subtract|intersect"="replace","method":"auto|model|builtin"="auto"} (samples the selected layer; the composite when no pixel layer is selected. auto = the installed local model, else the built-in method; the result's "method" says which ran)"##,
             crate::select_extra_cmds::subject_or_sky_enabled,
             select_subject
         ),
