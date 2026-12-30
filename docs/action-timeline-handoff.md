@@ -10,7 +10,14 @@ Snapshot: 2026-12-28. Branch: `feature/action-timeline`, fork:
 > Test on disposable projects or Save As copies, preserve originals and keep backups.
 > Focused automated passes do not certify every replay, native interaction or file.
 
-## Resume safely
+## Select Subject with BiRefNet lite (2026-12-30, branch `feature/click-subject`)
+
+The only model integration is **BiRefNet lite in Select › Subject**. **It is not bundled:** each
+user has to install it on their own computer with `scripts/setup-subject-model.ps1` (Windows;
+other platforms are untested). Without it, Select Subject uses the built-in method, as do Remove
+Background, Select and Mask and the web build. Install steps and limits:
+[subject-model.md](subject-model.md). The app shows a progress bar and Cancel while it runs.
+
 
 - The owner requested committing/sharing the current work on their fork, not submission
   upstream. Push only to `origin` (`digitalpanhandler/photocraft`); do not push to

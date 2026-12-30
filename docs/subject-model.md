@@ -34,6 +34,14 @@ are untested.
 
 To go back to the built-in method, delete the folder.
 
+## Licences and training data
+
+BiRefNet's code and weights are MIT, as is the Swin Transformer backbone the lite model builds on;
+ONNX Runtime is MIT. The lite model card says it was trained on DIS-TR, part of the DIS5K dataset,
+whose own terms allow only non-commercial research and education. Whether that limits use of the
+trained weights is legally unsettled; get advice before shipping them or using them commercially.
+The setup script does not download the Swin licence, so add it if you redistribute the model.
+
 ## Command
 
 `select.subject` takes `"method"`:
