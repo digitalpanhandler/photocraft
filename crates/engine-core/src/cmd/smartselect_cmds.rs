@@ -1237,25 +1237,40 @@ fn select_subject(s: &mut Session, p: &Value) -> Result<Value> {
         "builtin" => None,
         _ => return Err(bad("select.subject", "\"method\" is \"auto\", \"model\" or \"builtin\"")),
     };
-    let used = if model.is_some() { "model" } else { "builtin" };
+    let used_model = model.is_some();
+    let selection_mode = mode(p, "replace");
     let c = s.slot_or_default::<SubjectCache>();
-    let hit = c.target == target && c.model == model.is_some() && c.doc.upgrade().is_some_and(|old| crate::layer_multi_cmds::same_pixels(&old, &d.doc));
-    let region = if hit {
-        c.region.clone()
-    } else {
-        let doc = std::sync::Arc::clone(&d.doc);
-        let region = with_doc_sampler(&doc, d.active_layer, all_layers, |smp, doc| match &model {
-            Some(model) => model.select(smp, doc.bounds()).map_err(EngineError::Other),
-            None => Ok(subject::select_subject(smp, doc.bounds())),
-        })?
-        .map(std::sync::Arc::new);
-        *s.slot_or_default_mut::<SubjectCache>() =
-            SubjectCache { doc: std::sync::Arc::downgrade(&doc), doc_id: Some(doc.id), target, model: model.is_some(), region: region.clone() };
-        region
-    };
-    let mut out = apply(s, "Select Subject", region.as_deref(), mode(p, "replace"))?;
+    if c.target == target && c.model == used_model && c.doc.upgrade().is_some_and(|old| crate::layer_multi_cmds::same_pixels(&old, &d.doc)) {
+        let region = c.region.clone();
+        return apply_subject(s, region.as_deref(), selection_mode, used_model);
+    }
+    let doc = std::sync::Arc::clone(&d.doc);
+    let active_layer = d.active_layer;
+    let (cache_doc, doc_id) = (std::sync::Arc::downgrade(&doc), doc.id);
+    // A job: in the app it runs on a worker with a progress bar; scripts and the CLI run it inline.
+    crate::jobs::run(
+        s,
+        "Select Subject",
+        true,
+        move |ctx| {
+            let region = with_doc_sampler(&doc, active_layer, all_layers, |smp, doc| match &model {
+                Some(model) => model.select(smp, doc.bounds(), &|fraction, stage| ctx.progress(fraction, stage)).map_err(EngineError::Other),
+                None => Ok(subject::select_subject(smp, doc.bounds())),
+            })?;
+            ctx.check()?;
+            Ok(region.map(std::sync::Arc::new))
+        },
+        move |s, region| {
+            *s.slot_or_default_mut::<SubjectCache>() = SubjectCache { doc: cache_doc, doc_id: Some(doc_id), target, model: used_model, region: region.clone() };
+            apply_subject(s, region.as_deref(), selection_mode, used_model)
+        },
+    )
+}
+
+fn apply_subject(s: &mut Session, region: Option<&Region>, selection_mode: SelectionMode, used_model: bool) -> Result<Value> {
+    let mut out = apply(s, "Select Subject", region, selection_mode)?;
     if let Some(out) = out.as_object_mut() {
-        out.insert("method".into(), used.into());
+        out.insert("method".into(), if used_model { "model" } else { "builtin" }.into());
     }
     // Follow the document past the selection edit just made (same pixels), so a short history
     // dropping the older state doesn't turn the next repeat into a miss.

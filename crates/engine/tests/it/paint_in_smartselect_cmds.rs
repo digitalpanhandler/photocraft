@@ -730,4 +730,14 @@ mod tests {
         }
         assert_eq!(s.execute("select.subject", json!({})).unwrap()["method"], "builtin");
     }
+
+    /// The app starts it as a background job: nothing is selected until the job lands.
+    #[test]
+    fn select_subject_runs_as_a_background_job() {
+        let (mut s, inside) = disc(8);
+        let photocraft_engine::jobs::Started::Job(job) = s.start("select.subject", json!({})).unwrap() else { panic!("expected a background job") };
+        assert!(s.active().unwrap().doc.selection.is_none());
+        s.wait_job(job).unwrap();
+        assert!(sel_iou(&s, 200, 160, &inside) > 0.9);
+    }
 }

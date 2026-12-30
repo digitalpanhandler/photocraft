@@ -49,6 +49,8 @@ reports the error and leaves the selection alone.
 
 - One run took about 5 seconds, including opening and saving a 24-megapixel photo from the command
   line, and memory peaked at about 2.2 GB on an i7-11700F, on the CPU.
-- The app doesn't respond while the model runs.
+- The app shows a progress bar and Cancel while the model runs. The model reports no progress of
+  its own, so the bar is estimated from the time taken. Cancelling discards the result, but the
+  model finishes in the background first.
 - It selects all the subjects it finds; it can't yet be told which one you want.
 - Remove Background and Select and Mask still use the built-in method.

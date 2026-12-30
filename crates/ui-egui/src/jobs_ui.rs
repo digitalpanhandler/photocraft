@@ -985,6 +985,19 @@ fn stopped_with_report(e: &JobEvent) -> bool {
         && matches!(&e.outcome, JobOutcome::Done(result) if result.get("cancelled").and_then(Value::as_bool) == Some(true))
 }
 
+/// Select Subject ran as a job: show the new selection's outline, as after an inline selection
+/// command, or say that nothing was found.
+fn subject_landed(app: &mut PhotocraftApp, document: Option<DocId>, label: String, result: &Value) {
+    app.sync_views();
+    let shown = document.is_some() && document == app.session.active().map(|st| st.doc.id) && app.jobs.focus.is_none();
+    if shown && result.get("selected") == Some(&Value::Bool(true)) {
+        app.reveal_selection_edges();
+    }
+    app.ui.status =
+        if result.get("changed") == Some(&Value::Bool(false)) { tl!("No subject found — try Object Selection or the Lasso").into() } else { label };
+    app.ui.status_error = false;
+}
+
 /// The weak-selection warning of a channel load that ran as a job, started by key or in the Channels panel.
 fn warn_weak_landed_load(app: &mut PhotocraftApp, command: &str, result: &Value, from_panel: bool) {
     crate::shortcut_dispatch::warn_weak_channel_load(app, command, result);
@@ -1154,6 +1167,7 @@ fn on_event(app: &mut PhotocraftApp, ctx: &egui::Context, e: JobEvent) {
             app.sync_views();
             crate::file_ui::print_status(app, result);
         }
+        JobOutcome::Done(ref result) if e.command == "select.subject" => subject_landed(app, e.document, e.label, result),
         JobOutcome::Done(ref result) if e.command == "select.loadSelection" || crate::shortcut_dispatch::loads_channel_by_key(&e.command) => {
             app.sync_views();
             // As for an inline selection command (#5597, #21684): a new selection shows its outline
